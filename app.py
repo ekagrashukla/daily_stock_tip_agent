@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import smtplib
 import ssl
 import re
+import time
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from datetime import datetime, timedelta, timezone
@@ -62,7 +63,11 @@ st.markdown(
         border-right: 1px solid var(--market-line);
     }
     [data-testid="stSidebar"] * { color: var(--market-ink); }
-    h1, h2, h3 { font-family: Georgia, "Times New Roman", serif !important; }
+    h1, h2, h3 {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+    }
     h1 { color: var(--market-ink) !important; }
     .st-key-market_hero {
         position: relative;
@@ -119,6 +124,43 @@ st.markdown(
     .st-key-hero_actions div[data-testid="stButton"] > button:active {
         transform: translateY(0) scale(0.96);
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+    .st-key-minimize_stock_recommendation button,
+    .st-key-minimize_company_screener button,
+    .st-key-minimize_market_overview button {
+        width: 22px;
+        min-width: 22px;
+        height: 22px;
+        min-height: 22px;
+        padding: 0;
+        border-radius: 50%;
+        background: #f6c344;
+        border: 1px solid rgba(92, 67, 0, 0.28);
+        color: #5f4800;
+        font-size: 1.05rem;
+        font-weight: 800;
+        line-height: 1;
+        box-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.55),
+            0 2px 5px rgba(0, 0, 0, 0.18);
+        transition: filter 150ms ease, transform 150ms ease;
+    }
+    .st-key-minimize_stock_recommendation,
+    .st-key-minimize_company_screener,
+    .st-key-minimize_market_overview {
+        position: absolute;
+        top: 18px;
+        right: 18px;
+        z-index: 100;
+    }
+    [data-testid="stDialog"] > div {
+        position: relative;
+    }
+    .st-key-minimize_stock_recommendation button:hover,
+    .st-key-minimize_company_screener button:hover,
+    .st-key-minimize_market_overview button:hover {
+        filter: brightness(1.08);
+        transform: scale(1.08);
     }
     @media (max-width: 640px) {
         .st-key-hero_actions { top: 72%; gap: 0.55rem; }
@@ -186,13 +228,24 @@ st.markdown(
         color: var(--market-ink);
     }
     [data-testid="stDialog"] {
+        background: transparent !important;
+        background-color: transparent !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        filter: none !important;
         opacity: 0;
         transform: translateY(26px) scale(0.72);
-        filter: blur(8px);
         transform-origin: 50% 70%;
         animation: mac-window-open 520ms cubic-bezier(0.16, 1, 0.3, 1);
         animation-fill-mode: both;
         will-change: opacity, transform, filter;
+    }
+    [data-testid="stDialog"] section[role="dialog"],
+    body:has([data-testid="stDialog"]) [data-testid="stApp"],
+    body:has([data-testid="stDialog"]) [data-testid="stApp"] > * {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        filter: none !important;
     }
     [data-testid="stDialog"][data-entering] {
         animation: mac-window-open 520ms cubic-bezier(0.16, 1, 0.3, 1) !important;
@@ -202,12 +255,10 @@ st.markdown(
         0% {
             opacity: 0;
             transform: translateY(26px) scale(0.72);
-            filter: blur(8px);
         }
         58% {
             opacity: 1;
             transform: translateY(-4px) scale(1.025);
-            filter: blur(0);
         }
         78% {
             transform: translateY(2px) scale(0.992);
@@ -215,7 +266,6 @@ st.markdown(
         100% {
             opacity: 1;
             transform: translateY(0) scale(1);
-            filter: blur(0);
         }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -628,8 +678,98 @@ def format_ratio(value: float | None, ratio_type: str) -> str:
     return f"{value:.2f}"
 
 
-@st.dialog("Company Stock Screener", width="large")
+def render_minimize_control(key: str, target_selector: str):
+    if st.button("×", key=key):
+        st.session_state["closing_dialog"] = True
+        st.session_state["close_animation_started"] = True
+        render_dialog_close_animation(target_selector)
+
+
+def render_dialog_close_animation(target_label: str):
+    target_label_json = target_label.replace("\\", "\\\\").replace('"', '\\"')
+    st.html(
+        f"""
+        <script>
+        (() => {{
+            const root = window.parent.document;
+            const dialog = root.querySelector('[data-testid="stDialog"]');
+            const target = Array.from(root.querySelectorAll('[data-testid="stButton"] button'))
+                .find(button => button.textContent.trim() === "{target_label_json}");
+            if (!dialog || !target) return;
+            dialog.getAnimations().forEach(animation => animation.cancel());
+            dialog.style.animation = "none";
+            dialog.style.transform = "translateY(0) scale(1)";
+            dialog.style.opacity = "1";
+            dialog.style.filter = "none";
+            dialog.style.transformOrigin = "50% 50%";
+            const dialogRect = dialog.getBoundingClientRect();
+            const targetRect = target.getBoundingClientRect();
+            const dx = targetRect.left + targetRect.width / 2 - (dialogRect.left + dialogRect.width / 2);
+            const dy = targetRect.top + targetRect.height / 2 - (dialogRect.top + dialogRect.height / 2);
+            const below = dy > 0;
+            const full = 'polygon(0 0,100% 0,100% 100%,0 100%)';
+            const funnel = below
+                ? 'polygon(0 0,100% 0,62% 100%,38% 100%)'
+                : 'polygon(38% 0,62% 0,100% 100%,0 100%)';
+            const tiny = below
+                ? 'polygon(35% 0,65% 0,52% 100%,48% 100%)'
+                : 'polygon(48% 0,52% 0,65% 100%,35% 100%)';
+            const frames = [
+                {{
+                    transform: `translate(${{dx}}px,${{dy}}px) scale(.08,.04)`,
+                    clipPath: tiny,
+                    opacity: 0.6,
+                    offset: 0,
+                }},
+                {{
+                    transform: `translate(${{dx * .55}}px,${{dy * .55}}px) scale(.45,.35) skewX(${{below ? -6 : 6}}deg)`,
+                    clipPath: funnel,
+                    opacity: 1,
+                    offset: .45,
+                }},
+                {{
+                    transform: `translate(${{dx * .12}}px,${{dy * .12}}px) scale(.9,.9)`,
+                    clipPath: funnel,
+                    opacity: 1,
+                    offset: .8,
+                }},
+                {{
+                    transform: 'translate(0,0) scale(1,1)',
+                    clipPath: full,
+                    opacity: 1,
+                    offset: 1,
+                }},
+            ];
+            dialog.animate(frames, {{
+                duration: 550,
+                easing: 'cubic-bezier(.4,0,.2,1)',
+                direction: 'reverse',
+                fill: 'both',
+            }});
+        }})();
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
+    time.sleep(0.75)
+    st.session_state["closing_dialog"] = False
+    st.session_state["close_animation_started"] = False
+    st.session_state["active_dialog"] = None
+    st.rerun()
+
+
+@st.dialog("Company Stock Screener", width="large", dismissible=False)
 def company_screener_dialog():
+    if (
+        st.session_state.get("closing_dialog", False)
+        and not st.session_state.get("close_animation_started", False)
+    ):
+        st.session_state["close_animation_started"] = True
+        render_dialog_close_animation()
+    render_minimize_control(
+        "minimize_company_screener",
+        "Stock Screener",
+    )
     st.caption("Search for a company to view trends, valuation, and key financial ratios.")
     search_query = st.text_input(
         "Company name or ticker",
@@ -775,8 +915,18 @@ def company_screener_dialog():
                 )
 
 
-@st.dialog("Market Overview", width="large")
+@st.dialog("Market Overview", width="large", dismissible=False)
 def market_overview_dialog():
+    if (
+        st.session_state.get("closing_dialog", False)
+        and not st.session_state.get("close_animation_started", False)
+    ):
+        st.session_state["close_animation_started"] = True
+        render_dialog_close_animation()
+    render_minimize_control(
+        "minimize_market_overview",
+        "Market Overview",
+    )
     st.caption("Major indices, market breadth, gainers, losers, and most-active stocks.")
     overview_market = st.pills(
         "Market",
@@ -1066,8 +1216,18 @@ def build_stock_agent(provider_name: str, market_name: str = "India"):
     ), None
 
 
-@st.dialog("Generate a stock pick", width="small")
+@st.dialog("Generate a stock pick", width="small", dismissible=False)
 def generation_dialog():
+    if (
+        st.session_state.get("closing_dialog", False)
+        and not st.session_state.get("close_animation_started", False)
+    ):
+        st.session_state["close_animation_started"] = True
+        render_dialog_close_animation()
+    render_minimize_control(
+        "minimize_stock_recommendation",
+        "Stock Recommendation",
+    )
     email_options = st.container(horizontal=True)
     email_requested = email_options.checkbox("Email this recommendation")
     email_options.checkbox(
@@ -1208,8 +1368,16 @@ Your Financial Assistant Agent
 
 
 if generate_clicked:
-    generation_dialog()
+    st.session_state["active_dialog"] = "generation"
 elif screener_clicked:
-    company_screener_dialog()
+    st.session_state["active_dialog"] = "screener"
 elif overview_clicked:
+    st.session_state["active_dialog"] = "overview"
+
+active_dialog = st.session_state.get("active_dialog")
+if active_dialog == "generation":
+    generation_dialog()
+elif active_dialog == "screener":
+    company_screener_dialog()
+elif active_dialog == "overview":
     market_overview_dialog()
