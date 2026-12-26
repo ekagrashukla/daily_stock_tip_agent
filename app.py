@@ -155,31 +155,27 @@ sender_pwd = "".join(os.getenv("SENDER_PASSWORD", "").split())
 
 # Web Scraping Helper
 class StockRecommendation(BaseModel):
-    stock_name: str = Field(description="The Indian-listed company or stock to watch")
+    stock_name: str = Field(description="The company or stock to watch")
     description: str = Field(description="A concise explanation based only on the supplied news headlines")
 
 
-def scrape_indian_financial_news() -> str:
+def scrape_financial_news(
+    feeds: tuple[tuple[str, str], ...],
+    market_terms: tuple[str, ...],
+    fallback_url: str,
+    fallback_source: str,
+    broad_sources: tuple[str, ...] = (),
+    required_link_sources: dict[str, str] | None = None,
+) -> str:
     headers = {
         "User-Agent": "MarketShop/1.0 (financial headline reader)",
     }
-    feeds = (
-        ("Mint", "https://www.livemint.com/rss/markets"),
-        ("Economic Times", "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"),
-        ("Business Standard", "https://www.business-standard.com/rss/markets-106.rss"),
-        ("Hindu BusinessLine", "https://www.thehindubusinessline.com/markets/feeder/default.rss"),
-        ("CNBC-TV18", "https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"),
-        ("NDTV Profit", "https://feeds.feedburner.com/ndtvprofit-latest"),
-        ("Times of India", "https://timesofindia.indiatimes.com/rssfeeds/1898055.cms"),
-        ("News18", "https://www.news18.com/commonfeeds/v1/eng/rss/business.xml"),
-    )
-    market_terms = (
-        "market", "stock", "share", "sensex", "nifty", "ipo", "equity",
-        "invest", "finance", "rupee", "earnings", "bank", "gold", "bond",
-    )
+    required_link_sources = required_link_sources or {}
 
     def is_relevant(source: str, title: str, link: str) -> bool:
-        if source in {"NDTV Profit", "News18"} and "/markets/" in link.lower():
+        if source in broad_sources:
+            return True
+        if source in required_link_sources and required_link_sources[source] in link.lower():
             return True
         searchable = f"{title} {link}".casefold()
         return any(term in searchable for term in market_terms)
@@ -219,7 +215,7 @@ def scrape_indian_financial_news() -> str:
 
     try:
         response = requests.get(
-            "https://www.livemint.com/market/stock-market-news",
+            fallback_url,
             headers=headers,
             timeout=8,
         )
@@ -230,11 +226,57 @@ def scrape_indian_financial_news() -> str:
             for heading in soup.find_all(["h1", "h2", "h3"])
             if len(heading.get_text(strip=True)) > 15
         ][:3]
-        return "\n".join(f"[Mint] {headline}" for headline in fallback_headlines) or "No news available."
+        return "\n".join(f"[{fallback_source}] {headline}" for headline in fallback_headlines) or "No news available."
     except requests.RequestException:
         return "No news available."
 
-def build_stock_agent(provider_name: str):
+
+def scrape_indian_financial_news() -> str:
+    feeds = (
+        ("Mint", "https://www.livemint.com/rss/markets"),
+        ("Economic Times", "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"),
+        ("Business Standard", "https://www.business-standard.com/rss/markets-106.rss"),
+        ("Hindu BusinessLine", "https://www.thehindubusinessline.com/markets/feeder/default.rss"),
+        ("CNBC-TV18", "https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"),
+        ("NDTV Profit", "https://feeds.feedburner.com/ndtvprofit-latest"),
+        ("Times of India", "https://timesofindia.indiatimes.com/rssfeeds/1898055.cms"),
+        ("News18", "https://www.news18.com/commonfeeds/v1/eng/rss/business.xml"),
+    )
+    market_terms = (
+        "market", "stock", "share", "sensex", "nifty", "ipo", "equity",
+        "invest", "finance", "rupee", "earnings", "bank", "gold", "bond",
+    )
+    return scrape_financial_news(
+        feeds,
+        market_terms,
+        "https://www.livemint.com/market/stock-market-news",
+        "Mint",
+        required_link_sources={"NDTV Profit": "/markets/", "News18": "/markets/"},
+    )
+
+
+def scrape_us_financial_news() -> str:
+    feeds = (
+        ("Google News", "https://news.google.com/rss/search?q=US+stock+market+when%3A1d&hl=en-US&gl=US&ceid=US%3Aen"),
+        ("NYT Business", "https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"),
+        ("WSJ Markets", "https://feeds.a.dj.com/rss/RSSMarketsMain.xml"),
+        ("MarketWatch", "https://www.marketwatch.com/rss/topstories"),
+    )
+    market_terms = (
+        "market", "stock", "share", "nasdaq", "nyse", "s&p", "dow",
+        "ipo", "equity", "invest", "finance", "earnings", "bank", "bond",
+        "wall street", "dividend", "treasury", "fed",
+    )
+    return scrape_financial_news(
+        feeds,
+        market_terms,
+        "https://www.marketwatch.com/",
+        "MarketWatch",
+        broad_sources=("Google News", "WSJ Markets"),
+    )
+
+
+def build_stock_agent(provider_name: str, market_name: str = "India"):
     if provider_name == "Sarvam":
         provider_api_key = os.getenv("SARVAM_API_KEY", "").strip()
         if not provider_api_key:
@@ -277,11 +319,12 @@ def build_stock_agent(provider_name: str):
             provider=GoogleProvider(api_key=provider_api_key),
         )
 
+    market_label = "Indian-listed" if market_name == "India" else "US-listed"
     return Agent(
         model,
         output_type=StockRecommendation,
         instructions=(
-            "You are an Indian stock analyst. Return one Indian-listed stock to watch and a concise "
+            f"You are a {market_name} stock analyst. Return one {market_label} stock to watch and a concise "
             "description based only on the supplied financial-news headlines. Do not invent supporting news. "
             "If the headlines are insufficient, say so in the description."
         ),
@@ -291,6 +334,12 @@ def build_stock_agent(provider_name: str):
 @st.dialog("Generate a stock pick", width="small")
 def generation_dialog():
     with st.form("generation_options"):
+        market_options = ("India", "United States")
+        selected_market = st.selectbox(
+            "Market",
+            market_options,
+            index=market_options.index(st.session_state.get("selected_market", "India")),
+        )
         selected_provider = st.selectbox("AI model", ("Sarvam", "Claude", "Groq", "Gemini"))
         recipient_email = st.text_input(
             "Recipient email",
@@ -302,12 +351,15 @@ def generation_dialog():
         if not recipient_email:
             st.error("Enter a recipient email to continue.")
         else:
-            stock_agent, missing_key = build_stock_agent(selected_provider)
+            stock_agent, missing_key = build_stock_agent(selected_provider, selected_market)
             if stock_agent is None:
                 st.error(f"Configure {missing_key} in the server environment or Streamlit Secrets.")
             else:
                 with st.spinner("Fetching financial headlines..."):
-                    headlines = scrape_indian_financial_news()
+                    if selected_market == "United States":
+                        headlines = scrape_us_financial_news()
+                    else:
+                        headlines = scrape_indian_financial_news()
 
                 if headlines == "No news available." or headlines.startswith("Error scraping:"):
                     st.error(f"Could not fetch financial headlines: {headlines}")
@@ -326,12 +378,16 @@ def generation_dialog():
                         st.session_state["recommendation"] = result.output.model_dump()
                         st.session_state["recipient_email"] = recipient_email
                         st.session_state["selected_provider"] = selected_provider
+                        st.session_state["selected_market"] = selected_market
+                        st.session_state["recommendation_market"] = selected_market
                     except Exception as e:
                         st.error(f"Error generating recommendation: {e}")
 
     recommendation = st.session_state.get("recommendation")
+    recommendation_market = st.session_state.get("recommendation_market")
     if (
-        isinstance(recommendation, dict)
+        recommendation_market == selected_market
+        and isinstance(recommendation, dict)
         and isinstance(recommendation.get("stock_name"), str)
         and isinstance(recommendation.get("description"), str)
     ):
@@ -350,10 +406,11 @@ def generation_dialog():
                     message = MIMEMultipart()
                     message["From"] = sender_email
                     message["To"] = current_recipient
-                    message["Subject"] = "Daily Stock Advisory Recommendation"
+                    message["Subject"] = f"Daily {selected_market} Stock Advisory Recommendation"
                     body = f"""\
 Hello,
 
+Market: {selected_market}
 Stock: {recommendation['stock_name']}
 Why it is on the watchlist: {recommendation['description']}
 
