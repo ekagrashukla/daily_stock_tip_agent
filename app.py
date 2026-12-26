@@ -13,6 +13,7 @@ import binascii
 import hashlib
 import hmac
 import secrets
+import json
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,7 @@ from urllib.parse import quote
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from streamlit_autorefresh import st_autorefresh
+from streamlit_js_eval import streamlit_js_eval
 from pydantic import BaseModel, Field
 from xml.etree import ElementTree
 from pydantic_ai import Agent
@@ -160,6 +162,50 @@ def authenticate_user(database, email: str, password: str) -> tuple[dict | None,
     }, None
 
 
+def restore_auth_from_browser():
+    if "auth_user" in st.session_state:
+        return
+    stored_user = streamlit_js_eval(
+        js_expressions="window.parent.sessionStorage.getItem('qosh_auth_user')",
+        key="restore_auth_user",
+    )
+    if isinstance(stored_user, str) and stored_user:
+        try:
+            user = json.loads(stored_user)
+            if isinstance(user, dict) and user.get("id") and user.get("name") and user.get("email"):
+                st.session_state["auth_user"] = user
+        except json.JSONDecodeError:
+            pass
+
+
+def store_auth_in_browser(user: dict):
+    encoded_user = json.dumps(user)
+    st.html(
+        f"""
+        <script>
+        window.parent.sessionStorage.setItem(
+            'qosh_auth_user',
+            {json.dumps(encoded_user)}
+        );
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
+    time.sleep(0.1)
+
+
+def clear_auth_from_browser():
+    st.html(
+        """
+        <script>
+        window.parent.sessionStorage.removeItem('qosh_auth_user');
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
+    time.sleep(0.1)
+
+
 def get_online_user_count() -> tuple[int | None, str | None]:
     try:
         database = get_qosh_database()
@@ -278,6 +324,196 @@ st.markdown(
     }
     .st-key-market_hero [data-testid="stElementContainer"]:has(.qosh-tagline) {
         position: static;
+    }
+    .st-key-market_hero [data-testid="stElementContainer"]:has(.qosh-scroll-cue) {
+        position: static;
+    }
+    .qosh-scroll-cue {
+        position: absolute;
+        bottom: 56px;
+        left: 50%;
+        z-index: 3;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        color: rgba(255, 255, 255, 0.6);
+        transform: translateX(-50%);
+        opacity: 0.55;
+        pointer-events: none;
+        animation: qosh-scroll-bob 2.2s ease-in-out infinite;
+    }
+    .qosh-scroll-cue span {
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.25em;
+        line-height: 1;
+        text-transform: uppercase;
+    }
+    .qosh-scroll-cue svg {
+        width: 16px;
+        height: 16px;
+    }
+    @keyframes qosh-scroll-bob {
+        0%, 100% {
+            transform: translateX(-50%) translateY(0);
+            opacity: 0.55;
+        }
+        50% {
+            transform: translateX(-50%) translateY(6px);
+            opacity: 1;
+        }
+    }
+    .st-key-about_section {
+        width: 100%;
+        min-height: 100vh;
+        padding: 96px 8vw 110px;
+        box-sizing: border-box;
+        background: #1c0704;
+        border-top: 1px solid rgba(245, 158, 11, 0.1);
+        color: #fff;
+    }
+    #qosh-about {
+        max-width: 1180px;
+        margin: 0 auto;
+        scroll-margin-top: 72px;
+    }
+    .qosh-about-intro {
+        max-width: 860px;
+        margin-bottom: 56px;
+    }
+    .qosh-about-kicker {
+        margin: 0 0 12px;
+        color: #fbbf24;
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.3em;
+        text-transform: uppercase;
+    }
+    #qosh-about h2 {
+        margin: 0 0 22px;
+        color: #fff;
+        font-size: clamp(2.2rem, 5vw, 4.6rem);
+        line-height: 1.02;
+        letter-spacing: -0.045em;
+    }
+    .qosh-about-copy {
+        max-width: 760px;
+        margin: 0;
+        color: rgba(255, 255, 255, 0.7);
+        font-size: clamp(1.05rem, 1.6vw, 1.28rem);
+        line-height: 1.75;
+    }
+    .qosh-about-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 18px;
+    }
+    .qosh-about-card {
+        min-height: 225px;
+        padding: 24px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.05);
+    }
+    .qosh-about-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        margin-bottom: 16px;
+        border: 1px solid rgba(245, 158, 11, 0.3);
+        border-radius: 999px;
+        background: rgba(245, 158, 11, 0.15);
+        color: #fbbf24;
+        font-size: 1.15rem;
+        line-height: 1;
+    }
+    .qosh-about-card h3 {
+        margin: 0 0 8px;
+        color: #fff;
+        font-size: 1.22rem;
+        line-height: 1.25;
+    }
+    .qosh-about-card p {
+        margin: 0;
+        color: rgba(255, 255, 255, 0.6);
+        font-size: 0.875rem;
+        line-height: 1.65;
+    }
+    .st-key-faq_section {
+        width: 100%;
+        min-height: 100vh;
+        padding: 96px 32px 110px;
+        box-sizing: border-box;
+        background: #120806;
+        border-top: 1px solid rgba(255, 255, 255, 0.05);
+        color: #fff;
+    }
+    #qosh-faq {
+        max-width: 672px;
+        margin: 0 auto;
+        scroll-margin-top: 72px;
+    }
+    .qosh-faq-kicker {
+        margin: 0 0 12px;
+        color: #fbbf24;
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.3em;
+        text-align: center;
+        text-transform: uppercase;
+    }
+    #qosh-faq h2 {
+        margin: 0 0 40px;
+        color: #fff;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: clamp(2rem, 4vw, 2.25rem);
+        font-weight: 400;
+        line-height: 1.1;
+        text-align: center;
+    }
+    .qosh-faq-list {
+        display: grid;
+        gap: 12px;
+    }
+    .qosh-faq-item {
+        padding: 20px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.05);
+    }
+    .qosh-faq-item summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        color: #fff;
+        font-size: 1rem;
+        font-weight: 500;
+        line-height: 1.5;
+        cursor: pointer;
+        list-style: none;
+    }
+    .qosh-faq-item summary::-webkit-details-marker {
+        display: none;
+    }
+    .qosh-faq-chevron {
+        flex: 0 0 auto;
+        color: #fbbf24;
+        font-size: 1.1rem;
+        line-height: 1;
+        transition: transform 180ms ease;
+    }
+    .qosh-faq-item[open] .qosh-faq-chevron {
+        transform: rotate(180deg);
+    }
+    .qosh-faq-item p {
+        margin: 12px 0 0;
+        color: rgba(255, 255, 255, 0.6);
+        font-size: 0.875rem;
+        line-height: 1.625;
     }
     @media (min-width: 1000px) {
         .qosh-tagline {
@@ -854,6 +1090,31 @@ st.markdown(
             animation: none;
         }
     }
+    @media (max-width: 760px) {
+        .qosh-scroll-cue {
+            display: none;
+        }
+        .st-key-about_section {
+            min-height: auto;
+            padding: 72px 22px 84px;
+        }
+        .qosh-about-intro {
+            margin-bottom: 38px;
+        }
+        .qosh-about-grid {
+            grid-template-columns: 1fr;
+        }
+        .qosh-about-card {
+            min-height: 0;
+        }
+        .st-key-faq_section {
+            min-height: auto;
+            padding: 64px 20px 84px;
+        }
+        .qosh-faq-item {
+            padding: 16px;
+        }
+    }
     </style>
     """.replace("__MARKET_BACKGROUND__", market_background),
     unsafe_allow_html=True,
@@ -862,6 +1123,18 @@ st.markdown(
 with st.container(key="market_hero"):
     st.markdown('<div class="qosh-wordmark">Qosh</div>', unsafe_allow_html=True)
     st.markdown('<div class="qosh-tagline">For Anything Stocks</div>', unsafe_allow_html=True)
+    st.markdown(
+        """
+        <div class="qosh-scroll-cue" aria-hidden="true">
+            <span>Scroll</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2">
+                <path d="M12 5v14M5 12l7 7 7-7"></path>
+            </svg>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     with st.container(key="hero_actions", horizontal=True):
         generate_clicked = st.button("Stock Recommendation", type="primary")
         screener_clicked = st.button("Stock Screener", type="primary")
@@ -893,6 +1166,117 @@ with st.container(key="market_hero"):
             help="Paid Feature - Coming Soon",
         )
 
+with st.container(key="about_section"):
+    st.markdown(
+        """
+        <section id="qosh-about">
+            <div class="qosh-about-intro">
+                <p class="qosh-about-kicker">Welcome to</p>
+                <h2>Qosh — stocks, without the noise</h2>
+                <p class="qosh-about-copy">
+                    Qosh is a stock discovery and research workspace for India and the
+                    United States. It brings stock recommendations, company screening,
+                    market context and side-by-side comparisons into one focused experience.
+                </p>
+            </div>
+            <div class="qosh-about-grid">
+                <article class="qosh-about-card">
+                    <span class="qosh-about-icon">🇮🇳 🇺🇸</span>
+                    <h3>India &amp; US coverage</h3>
+                    <p>Explore opportunities across two major markets from one simple, consistent interface.</p>
+                </article>
+                <article class="qosh-about-card">
+                    <span class="qosh-about-icon">📊</span>
+                    <h3>Research tools</h3>
+                    <p>Screen companies, compare stocks and review market trends without jumping between tabs.</p>
+                </article>
+                <article class="qosh-about-card">
+                    <span class="qosh-about-icon">✨</span>
+                    <h3>A clearer experience</h3>
+                    <p>Move from a broad market view to a focused stock pick with the context you need.</p>
+                </article>
+            </div>
+        </section>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with st.container(key="faq_section"):
+    st.markdown(
+        """
+        <section id="qosh-faq">
+            <p class="qosh-faq-kicker">FAQ</p>
+            <h2>Qosh, Explained</h2>
+            <div class="qosh-faq-list">
+                <details class="qosh-faq-item" open>
+                    <summary>
+                        What is Qosh?
+                        <span class="qosh-faq-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <p>
+                        Qosh is a stock discovery and research workspace for India and
+                        the United States, combining recommendations, screening,
+                        market context and comparisons.
+                    </p>
+                </details>
+                <details class="qosh-faq-item">
+                    <summary>
+                        Which markets does Qosh support?
+                        <span class="qosh-faq-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <p>
+                        Qosh supports Indian and US stocks, with market-specific
+                        recommendations and research tools for both.
+                    </p>
+                </details>
+                <details class="qosh-faq-item">
+                    <summary>
+                        What can I do with the stock screener?
+                        <span class="qosh-faq-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <p>
+                        Search companies, review key financial ratios and compare
+                        historical trends to narrow down stocks for further research.
+                    </p>
+                </details>
+                <details class="qosh-faq-item">
+                    <summary>
+                        Is Qosh investment advice?
+                        <span class="qosh-faq-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <p>
+                        No. Qosh provides research and educational information only.
+                        Always do your own research and consult a qualified professional
+                        before making investment decisions.
+                    </p>
+                </details>
+                <details class="qosh-faq-item">
+                    <summary>
+                        Do I need an account to use Qosh?
+                        <span class="qosh-faq-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <p>
+                        You can explore the main stock tools without signing up. An
+                        account is available for users who want a personalized login
+                        experience.
+                    </p>
+                </details>
+                <details class="qosh-faq-item">
+                    <summary>
+                        Where does Qosh get its market information?
+                        <span class="qosh-faq-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <p>
+                        Market and historical information is retrieved from public
+                        financial data sources and may be delayed or incomplete.
+                    </p>
+                </details>
+            </div>
+        </section>
+        """,
+        unsafe_allow_html=True,
+    )
+
 st_autorefresh(interval=30_000, key="online_presence_refresh")
 online_count, online_error = get_online_user_count()
 if online_count is not None:
@@ -913,15 +1297,13 @@ disclaimer_clicked = st.button(
 about_clicked = st.button(
     "About",
     key="about_button",
-    disabled=True,
-    help="To be implemented",
 )
 faq_clicked = st.button(
     "FAQ",
     key="faq_button",
-    disabled=True,
-    help="To be implemented",
 )
+auth_user = st.session_state.get("auth_user")
+restore_auth_from_browser()
 auth_user = st.session_state.get("auth_user")
 if auth_user:
     auth_menu_open = st.session_state.get("auth_menu_open", False)
@@ -938,6 +1320,7 @@ if auth_user:
                 st.session_state.pop("auth_user", None)
                 st.session_state["auth_menu_open"] = False
                 st.session_state["active_dialog"] = None
+                clear_auth_from_browser()
 
             st.button(
                 "Logout",
@@ -1856,6 +2239,7 @@ def auth_dialog():
                         st.session_state["auth_user"] = user
                         st.session_state["active_dialog"] = None
                         st.success("Account created and logged in.")
+                        store_auth_in_browser(user)
                         st.rerun()
 
     with login_tab:
@@ -1884,6 +2268,7 @@ def auth_dialog():
                     st.session_state["auth_user"] = user
                     st.session_state["active_dialog"] = None
                     st.success(f"Welcome back, {user['name']}!")
+                    store_auth_in_browser(user)
                     st.rerun()
 
 
@@ -2383,6 +2768,36 @@ elif support_clicked:
     st.session_state["active_dialog"] = "support"
 elif disclaimer_clicked:
     st.session_state["active_dialog"] = "disclaimer"
+elif about_clicked:
+    st.html(
+        """
+        <script>
+        const parentDocument = window.parent.document;
+        const main = parentDocument.querySelector('[data-testid="stMain"]');
+        const about = parentDocument.getElementById('qosh-about');
+        if (main && about) {
+            main.scrollTop =
+                main.scrollTop + about.getBoundingClientRect().top - 72;
+        }
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
+elif faq_clicked:
+    st.html(
+        """
+        <script>
+        const parentDocument = window.parent.document;
+        const main = parentDocument.querySelector('[data-testid="stMain"]');
+        const faq = parentDocument.getElementById('qosh-faq');
+        if (main && faq) {
+            main.scrollTop =
+                main.scrollTop + faq.getBoundingClientRect().top - 72;
+        }
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
 
 active_dialog = st.session_state.get("active_dialog")
 if active_dialog == "generation":
