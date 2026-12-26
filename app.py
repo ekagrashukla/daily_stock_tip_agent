@@ -32,7 +32,7 @@ market_background = base64.b64encode(
 ).decode("ascii")
 
 # Page Configuration
-st.set_page_config(page_title="The Market Shop", page_icon="📻", layout="wide")
+st.set_page_config(page_title="Qosh", page_icon="📻", layout="wide")
 st.markdown(
     """
     <style>
@@ -77,10 +77,10 @@ st.markdown(
         padding: 0;
         color: #fff;
     }
-    .big-bull-wordmark {
+    .qosh-wordmark {
         position: absolute;
         top: 31%;
-        left: 24.5%;
+        left: 50%;
         z-index: 1;
         margin: 0;
         color: #fff8dc;
@@ -90,13 +90,33 @@ st.markdown(
         font-style: normal;
         line-height: 0.9;
         letter-spacing: -0.065em;
+        transform: translateX(-50%);
         white-space: nowrap;
         text-shadow:
             0 3px 0 rgba(79, 48, 29, 0.58),
             0 8px 24px rgba(0, 0, 0, 0.42);
         pointer-events: none;
     }
-    .st-key-market_hero [data-testid="stElementContainer"]:has(.big-bull-wordmark) {
+    .qosh-tagline {
+        position: absolute;
+        top: calc(31% + clamp(6.2rem, 10vw, 10rem));
+        left: 50%;
+        z-index: 1;
+        transform: translateX(-50%);
+        margin: 0;
+        color: rgba(255, 248, 220, 0.92);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: clamp(0.85rem, 1.5vw, 1.25rem);
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        white-space: nowrap;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+        pointer-events: none;
+    }
+    .st-key-market_hero [data-testid="stElementContainer"]:has(.qosh-wordmark) {
+        position: static;
+    }
+    .st-key-market_hero [data-testid="stElementContainer"]:has(.qosh-tagline) {
         position: static;
     }
     .st-key-hero_actions,
@@ -590,7 +610,8 @@ st.markdown(
 )
 
 with st.container(key="market_hero"):
-    st.markdown('<div class="big-bull-wordmark">Big Bull</div>', unsafe_allow_html=True)
+    st.markdown('<div class="qosh-wordmark">Qosh</div>', unsafe_allow_html=True)
+    st.markdown('<div class="qosh-tagline">For Anything Stocks</div>', unsafe_allow_html=True)
     with st.container(key="hero_actions", horizontal=True):
         generate_clicked = st.button("Stock Recommendation", type="primary")
         screener_clicked = st.button("Stock Screener", type="primary")
@@ -1467,7 +1488,7 @@ def stock_comparison_dialog():
         st.dataframe(ratio_rows, hide_index=True, width="stretch")
 
 
-@st.dialog("Support Big Bull", width="small", dismissible=False)
+@st.dialog("Support Qosh", width="small", dismissible=False)
 def support_dialog():
     if (
         st.session_state.get("closing_dialog", False)
@@ -1480,9 +1501,9 @@ def support_dialog():
         "Support us",
     )
     with st.container(key="support_dialog_content"):
-        st.markdown("### Support Big Bull")
+        st.markdown("### Support Qosh")
         st.write(
-            "Help keep Big Bull running smoothly. You can support the project with "
+            "Help keep Qosh running smoothly. You can support the project with "
             "any amount using the QR code below."
         )
         qr_path = Path(__file__).resolve().parent / "assets" / "qr.jpg"
@@ -1490,7 +1511,7 @@ def support_dialog():
         st.download_button(
             "Download QR Code",
             data=qr_path.read_bytes(),
-            file_name="big-bull-support-qr.jpg",
+            file_name="qosh-support-qr.jpg",
             mime="image/jpeg",
             type="primary",
         )
@@ -1511,7 +1532,7 @@ def disclaimer_dialog():
         )
         st.markdown("### Disclaimer")
         st.write(
-            "big-bull.streamlit.app is not a SEBI-regulated entity. The recommendations, "
+            "qosh.streamlit.app is not a SEBI-regulated entity. The recommendations, "
             "screener data, charts, ratios, and news analysis are for informational purposes "
             "only and do not constitute investment advice."
         )
