@@ -28,7 +28,7 @@ from dotenv import load_dotenv
 # Load variables from .env file
 load_dotenv()
 market_background = base64.b64encode(
-    (Path(__file__).resolve().parent / "assets" / "big-bull-bombay-market-rising.png").read_bytes()
+    (Path(__file__).resolve().parent / "assets" / "new_bg.png").read_bytes()
 ).decode("ascii")
 
 # Page Configuration
@@ -78,9 +78,31 @@ st.markdown(
         padding: 0;
         color: #fff;
     }
+    .big-bull-wordmark {
+        position: absolute;
+        top: 31%;
+        left: 24.5%;
+        z-index: 1;
+        margin: 0;
+        color: #fff8dc;
+        font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif;
+        font-size: clamp(3.2rem, 13vw, 12rem);
+        font-weight: 900;
+        font-style: normal;
+        line-height: 0.9;
+        letter-spacing: -0.065em;
+        white-space: nowrap;
+        text-shadow:
+            0 3px 0 rgba(79, 48, 29, 0.58),
+            0 8px 24px rgba(0, 0, 0, 0.42);
+        pointer-events: none;
+    }
+    .st-key-market_hero [data-testid="stElementContainer"]:has(.big-bull-wordmark) {
+        position: static;
+    }
     .st-key-hero_actions {
         position: absolute;
-        top: 70%;
+        top: 62%;
         left: 50%;
         width: 90vw;
         transform: translateX(-50%);
@@ -129,7 +151,8 @@ st.markdown(
     }
     .st-key-minimize_stock_recommendation button,
     .st-key-minimize_company_screener button,
-    .st-key-minimize_market_overview button {
+    .st-key-minimize_market_overview button,
+    .st-key-minimize_stock_comparison button {
         width: 22px;
         min-width: 22px;
         height: 22px;
@@ -149,7 +172,8 @@ st.markdown(
     }
     .st-key-minimize_stock_recommendation,
     .st-key-minimize_company_screener,
-    .st-key-minimize_market_overview {
+    .st-key-minimize_market_overview,
+    .st-key-minimize_stock_comparison {
         position: absolute;
         top: 18px;
         right: 18px;
@@ -160,12 +184,13 @@ st.markdown(
     }
     .st-key-minimize_stock_recommendation button:hover,
     .st-key-minimize_company_screener button:hover,
-    .st-key-minimize_market_overview button:hover {
+    .st-key-minimize_market_overview button:hover,
+    .st-key-minimize_stock_comparison button:hover {
         filter: brightness(1.08);
         transform: scale(1.08);
     }
     @media (max-width: 640px) {
-        .st-key-hero_actions { top: 72%; gap: 0.55rem; }
+        .st-key-hero_actions { top: 68%; gap: 0.55rem; }
         .st-key-hero_actions div[data-testid="stButton"] > button {
             min-height: 2.9rem;
             padding: 0.2rem 1.1rem;
@@ -303,10 +328,12 @@ st.markdown(
 )
 
 with st.container(key="market_hero"):
+    st.markdown('<div class="big-bull-wordmark">Big Bull</div>', unsafe_allow_html=True)
     with st.container(key="hero_actions", horizontal=True):
         generate_clicked = st.button("Stock Recommendation", type="primary")
         screener_clicked = st.button("Stock Screener", type="primary")
         overview_clicked = st.button("Market Overview", type="primary")
+        comparison_clicked = st.button("Stock Comparison", type="primary")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -396,6 +423,30 @@ def company_logo_url(company_name: str, ticker: str) -> str:
         "https://ui-avatars.com/api/"
         f"?name={initials}&background=202b2a&color=ffffff&size=128&bold=true"
     )
+
+
+def load_comparison_data(symbols: list[str], names: dict[str, str]) -> tuple[dict, list[str]]:
+    comparison = {}
+    errors = []
+
+    def fetch(symbol: str) -> tuple[str, dict]:
+        history = fetch_historical_prices(symbol)
+        ratios = fetch_stock_ratios(symbol)
+        return symbol, {"history": history, "ratios": ratios}
+
+    with ThreadPoolExecutor(max_workers=len(symbols)) as executor:
+        futures = [executor.submit(fetch, symbol) for symbol in symbols]
+        for future in futures:
+            try:
+                symbol, data = future.result()
+                comparison[symbol] = {
+                    "name": names[symbol],
+                    **data,
+                }
+            except (RuntimeError, requests.RequestException, KeyError, TypeError, ValueError) as error:
+                errors.append(str(error))
+
+    return comparison, errors
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -828,7 +879,7 @@ def company_screener_dialog():
         and not st.session_state.get("close_animation_started", False)
     ):
         st.session_state["close_animation_started"] = True
-        render_dialog_close_animation()
+        render_dialog_close_animation("Stock Screener")
     render_minimize_control(
         "minimize_company_screener",
         "Stock Screener",
@@ -983,6 +1034,163 @@ def company_screener_dialog():
                 )
 
 
+@st.dialog("Stock Comparison", width="large", dismissible=False)
+def stock_comparison_dialog():
+    if (
+        st.session_state.get("closing_dialog", False)
+        and not st.session_state.get("close_animation_started", False)
+    ):
+        st.session_state["close_animation_started"] = True
+        render_dialog_close_animation("Stock Comparison")
+    render_minimize_control(
+        "minimize_stock_comparison",
+        "Stock Comparison",
+    )
+    st.caption("Search for companies and compare their historical performance and ratios.")
+
+    search_query = st.text_input(
+        "Company name or ticker",
+        placeholder="e.g. Nvidia, Apple",
+        key="comparison_search_query",
+    )
+    if st.button("Search companies", key="comparison_search", type="primary"):
+        if not search_query.strip():
+            st.error("Enter a company name or ticker.")
+        else:
+            try:
+                results = search_companies(search_query.strip())
+                st.session_state["comparison_search_results"] = results
+                if not results:
+                    st.error("No equity companies found for that search.")
+            except (requests.RequestException, KeyError, TypeError, ValueError) as error:
+                st.error(f"Could not search companies: {error}")
+
+    search_results = st.session_state.get("comparison_search_results", [])
+    if search_results:
+        result_symbols = [result["symbol"] for result in search_results]
+        selected_symbols = st.multiselect(
+            "Companies to compare",
+            result_symbols,
+            format_func=lambda symbol: next(
+                (
+                    f"{result['name']} ({symbol}) - {result['exchange']}"
+                    for result in search_results
+                    if result["symbol"] == symbol
+                ),
+                symbol,
+            ),
+            key="comparison_company_selection",
+            max_selections=5,
+            placeholder="Choose 2-5 companies",
+        )
+        if st.button("Compare stocks", key="comparison_load", type="primary"):
+            if len(selected_symbols) < 2:
+                st.error("Select at least two companies.")
+            else:
+                names = {
+                    result["symbol"]: result["name"]
+                    for result in search_results
+                    if result["symbol"] in selected_symbols
+                }
+                try:
+                    with st.spinner("Loading comparison data..."):
+                        comparison, errors = load_comparison_data(selected_symbols, names)
+                    st.session_state["comparison_data"] = comparison
+                    st.session_state["comparison_symbols"] = selected_symbols
+                    st.session_state["comparison_errors"] = errors
+                except (RuntimeError, requests.RequestException, KeyError, TypeError, ValueError) as error:
+                    st.error(f"Could not load comparison data: {error}")
+
+    selected_symbols = st.session_state.get("comparison_symbols", [])
+    comparison = st.session_state.get("comparison_data", {})
+    if selected_symbols and set(selected_symbols).issubset(comparison):
+        for error in st.session_state.get("comparison_errors", []):
+            st.error(error)
+
+        st.markdown("### Historical returns")
+        return_rows = []
+        for symbol in selected_symbols:
+            points = comparison[symbol]["history"]["points"]
+            return_rows.append(
+                {
+                    "Stock": comparison[symbol]["name"],
+                    "Ticker": symbol,
+                    "1D": format_percentage(calculate_return(points, 1)),
+                    "1W": format_percentage(calculate_return(points, 7)),
+                    "1M": format_percentage(calculate_return(points, 30)),
+                    "3M": format_percentage(calculate_return(points, 90)),
+                    "1Y": format_percentage(calculate_return(points, 365)),
+                }
+            )
+        st.dataframe(return_rows, hide_index=True, width="stretch")
+
+        chart_period = st.selectbox(
+            "Chart period",
+            ("1M", "3M", "6M", "1Y"),
+            key="comparison_chart_period",
+        )
+        period_days = {"1M": 30, "3M": 90, "6M": 180, "1Y": 365}[chart_period]
+        all_dates = sorted(
+            {
+                point["timestamp"]
+                for symbol in selected_symbols
+                for point in comparison[symbol]["history"]["points"]
+            }
+        )
+        cutoff = all_dates[-1] - timedelta(days=period_days)
+        chart_dates = [date for date in all_dates if date >= cutoff]
+        chart_rows = []
+        period_starts = {
+            symbol: next(
+                (
+                    point["close"]
+                    for point in comparison[symbol]["history"]["points"]
+                    if point["timestamp"] >= cutoff
+                ),
+                None,
+            )
+            for symbol in selected_symbols
+        }
+        for date in chart_dates:
+            row = {"Date": date}
+            for symbol in selected_symbols:
+                points = comparison[symbol]["history"]["points"]
+                prior_points = [point for point in points if point["timestamp"] <= date]
+                first_close = period_starts[symbol]
+                if prior_points and first_close:
+                    row[comparison[symbol]["name"]] = (
+                        prior_points[-1]["close"] / first_close * 100
+                    )
+            if len(row) == len(selected_symbols) + 1:
+                chart_rows.append(row)
+
+        st.caption("Normalized performance: each stock starts at 100.")
+        if chart_rows:
+            st.line_chart(
+                chart_rows,
+                x="Date",
+                y=[comparison[symbol]["name"] for symbol in selected_symbols],
+            )
+
+        st.markdown("### Key ratios")
+        ratio_rows = []
+        for symbol in selected_symbols:
+            ratios = comparison[symbol]["ratios"]
+            ratio_rows.append(
+                {
+                    "Stock": comparison[symbol]["name"],
+                    "Ticker": symbol,
+                    "P/E": format_ratio(ratios.get("trailingPE"), "ratio"),
+                    "Forward P/E": format_ratio(ratios.get("forwardPE"), "ratio"),
+                    "P/B": format_ratio(ratios.get("priceToBook"), "ratio"),
+                    "Profit Margin": format_ratio(ratios.get("profitMargins"), "percent"),
+                    "Revenue Growth": format_ratio(ratios.get("revenueGrowth"), "percent"),
+                    "Market Cap": format_ratio(ratios.get("marketCap"), "compact"),
+                }
+            )
+        st.dataframe(ratio_rows, hide_index=True, width="stretch")
+
+
 @st.dialog("Market Overview", width="large", dismissible=False)
 def market_overview_dialog():
     if (
@@ -990,7 +1198,7 @@ def market_overview_dialog():
         and not st.session_state.get("close_animation_started", False)
     ):
         st.session_state["close_animation_started"] = True
-        render_dialog_close_animation()
+        render_dialog_close_animation("Market Overview")
     render_minimize_control(
         "minimize_market_overview",
         "Market Overview",
@@ -1300,7 +1508,7 @@ def generation_dialog():
         and not st.session_state.get("close_animation_started", False)
     ):
         st.session_state["close_animation_started"] = True
-        render_dialog_close_animation()
+        render_dialog_close_animation("Stock Recommendation")
     render_minimize_control(
         "minimize_stock_recommendation",
         "Stock Recommendation",
@@ -1462,6 +1670,8 @@ elif screener_clicked:
     st.session_state["active_dialog"] = "screener"
 elif overview_clicked:
     st.session_state["active_dialog"] = "overview"
+elif comparison_clicked:
+    st.session_state["active_dialog"] = "comparison"
 
 active_dialog = st.session_state.get("active_dialog")
 if active_dialog == "generation":
@@ -1470,3 +1680,5 @@ elif active_dialog == "screener":
     company_screener_dialog()
 elif active_dialog == "overview":
     market_overview_dialog()
+elif active_dialog == "comparison":
+    stock_comparison_dialog()
