@@ -11,7 +11,9 @@ import time
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from datetime import datetime, timedelta, timezone
+from html import escape
 from pathlib import Path
+from urllib.parse import quote
 from pydantic import BaseModel, Field
 from xml.etree import ElementTree
 from pydantic_ai import Agent
@@ -227,6 +229,25 @@ st.markdown(
     .st-key-stock_screener [data-testid="stMarkdownContainer"] p {
         color: var(--market-ink);
     }
+    .stock-identity {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 56px;
+        margin: 0;
+    }
+    .stock-identity img {
+        width: 56px;
+        height: 56px;
+        object-fit: contain;
+        flex: 0 0 56px;
+    }
+    .stock-identity span {
+        font-size: 1.35rem;
+        font-weight: 650;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+    }
     [data-testid="stDialog"] {
         background: transparent !important;
         background-color: transparent !important;
@@ -333,6 +354,48 @@ def fetch_historical_prices(ticker: str) -> dict:
             last_error = error
 
     raise RuntimeError(f"Could not fetch historical prices for {ticker}: {last_error}")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def company_logo_url(company_name: str, ticker: str) -> str:
+    logo_slugs = {
+        "AAPL": "apple",
+        "MSFT": "microsoft",
+        "NVDA": "nvidia",
+        "AMZN": "amazon",
+        "JPM": "jpmorgan-chase",
+        "RELIANCE.NS": "reliance",
+        "TCS.NS": "tata-consultancy",
+        "HDFCBANK.NS": "hdfc",
+        "INFY.NS": "infosys",
+        "ICICIBANK.NS": "icici-bank",
+    }
+    if ticker in logo_slugs:
+        return f"https://s3-symbol-logo.tradingview.com/{logo_slugs[ticker]}--big.svg"
+
+    if ticker:
+        try:
+            response = requests.get(
+                f"https://finance.yahoo.com/quote/{ticker}/",
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=8,
+            )
+            response.raise_for_status()
+            match = re.search(
+                rf'"symbol":"{re.escape(ticker)}".{{0,30000}}?logoUrl\\?":\\?"([^"\\]+)',
+                response.text,
+                re.DOTALL,
+            )
+            if match:
+                return match.group(1)
+        except requests.RequestException:
+            pass
+
+    initials = quote(company_name or ticker or "Stock")
+    return (
+        "https://ui-avatars.com/api/"
+        f"?name={initials}&background=202b2a&color=ffffff&size=128&bold=true"
+    )
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -833,7 +896,12 @@ def company_screener_dialog():
             ),
             {"name": screener_data["symbol"], "exchange": ""},
         )
-        st.subheader(selected_company["name"])
+        logo_columns = st.columns([1, 8], gap="small", vertical_alignment="center")
+        logo_columns[0].image(
+            company_logo_url(selected_company["name"], screener_data["symbol"]),
+            width=56,
+        )
+        logo_columns[1].subheader(selected_company["name"])
         st.caption(f"{screener_data['symbol']} - {selected_company['exchange']}")
 
         trend_columns = st.columns(5)
@@ -1028,8 +1096,17 @@ def market_overview_dialog():
 
 
 # Sidebar Configuration loading defaults from environment variables securely
-st.sidebar.header("Station Controls")
-st.sidebar.caption("Choose a model and recipient when you generate a stock pick.")
+st.sidebar.divider()
+st.sidebar.markdown(
+    """
+    **Disclaimer**
+
+    big-bull.streamlit.app is not a SEBI-regulated entity. The recommendations,
+    screener data, charts, ratios, and news analysis are for informational purposes
+    only and do not constitute investment advice. Please conduct your own research
+    and consult a SEBI-registered adviser before making investment decisions.
+    """
+)
 
 sender_email = os.getenv("SENDER_EMAIL", "").strip()
 sender_pwd = "".join(os.getenv("SENDER_PASSWORD", "").split())
@@ -1335,11 +1412,23 @@ Your Financial Assistant Agent
     ):
         st.divider()
         st.markdown('<div class="on-air-label">Stock pick</div>', unsafe_allow_html=True)
-        st.subheader(recommendation["stock_name"])
+        ticker = recommendation.get("ticker")
+        logo_url = company_logo_url(
+            recommendation["stock_name"],
+            ticker if isinstance(ticker, str) else "",
+        )
+        st.markdown(
+            (
+                '<div class="stock-identity">'
+                f'<img src="{logo_url}" alt="{escape(recommendation["stock_name"])} logo">'
+                f'<span>{escape(recommendation["stock_name"])}</span>'
+                "</div>"
+            ),
+            unsafe_allow_html=True,
+        )
         st.markdown("**Why it made the rotation**")
         st.write(recommendation["description"])
 
-        ticker = recommendation.get("ticker")
         if isinstance(ticker, str) and ticker.strip():
             st.markdown("**Historical performance**")
             st.caption(f"Yahoo Finance ticker: {ticker}")
