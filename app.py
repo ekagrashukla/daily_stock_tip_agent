@@ -104,12 +104,21 @@ st.markdown(
         font-weight: 800;
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
         box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+        transition:
+            transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+            background-color 220ms ease,
+            border-color 220ms ease,
+            box-shadow 220ms ease;
     }
     .st-key-hero_actions div[data-testid="stButton"] > button:hover {
         background: rgba(255, 255, 255, 0.38);
         border-color: #fff;
         color: #fff;
         transform: translateY(-1px);
+    }
+    .st-key-hero_actions div[data-testid="stButton"] > button:active {
+        transform: translateY(0) scale(0.96);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.45);
     }
     @media (max-width: 640px) {
         .st-key-hero_actions { top: 72%; gap: 0.55rem; }
@@ -146,7 +155,6 @@ st.markdown(
     }
     .stButton > button[kind="primary"]:hover { background: var(--market-ink); border-color: var(--market-ink); }
     .st-key-market_selector [data-testid="stPills"] button,
-    .st-key-screener_market_selector [data-testid="stPills"] button,
     .st-key-overview_market_selector [data-testid="stPills"] button {
         min-height: 2.6rem;
         padding: 0.55rem 1.1rem;
@@ -161,8 +169,6 @@ st.markdown(
     }
     .st-key-market_selector [data-testid="stPills"] button:hover,
     .st-key-market_selector [data-testid="stPills"] button[aria-pressed="true"],
-    .st-key-screener_market_selector [data-testid="stPills"] button:hover,
-    .st-key-screener_market_selector [data-testid="stPills"] button[aria-pressed="true"],
     .st-key-overview_market_selector [data-testid="stPills"] button:hover,
     .st-key-overview_market_selector [data-testid="stPills"] button[aria-pressed="true"] {
         background: rgba(45, 113, 88, 0.18);
@@ -179,6 +185,47 @@ st.markdown(
     .st-key-stock_screener [data-testid="stMarkdownContainer"] p {
         color: var(--market-ink);
     }
+    [data-testid="stDialog"] {
+        opacity: 0;
+        transform: translateY(26px) scale(0.72);
+        filter: blur(8px);
+        transform-origin: 50% 70%;
+        animation: mac-window-open 520ms cubic-bezier(0.16, 1, 0.3, 1);
+        animation-fill-mode: both;
+        will-change: opacity, transform, filter;
+    }
+    [data-testid="stDialog"][data-entering] {
+        animation: mac-window-open 520ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+        animation-fill-mode: both !important;
+    }
+    @keyframes mac-window-open {
+        0% {
+            opacity: 0;
+            transform: translateY(26px) scale(0.72);
+            filter: blur(8px);
+        }
+        58% {
+            opacity: 1;
+            transform: translateY(-4px) scale(1.025);
+            filter: blur(0);
+        }
+        78% {
+            transform: translateY(2px) scale(0.992);
+        }
+        100% {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+            filter: blur(0);
+        }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        [data-testid="stDialog"] {
+            opacity: 1;
+            transform: none;
+            filter: none;
+            animation: none;
+        }
+    }
     </style>
     """.replace("__MARKET_BACKGROUND__", market_background),
     unsafe_allow_html=True,
@@ -189,24 +236,6 @@ with st.container(key="market_hero"):
         generate_clicked = st.button("Stock Recommendation", type="primary")
         screener_clicked = st.button("Stock Screener", type="primary")
         overview_clicked = st.button("Market Overview", type="primary")
-
-
-SCREENER_STOCKS = {
-    "India": {
-        "RELIANCE.NS": "Reliance Industries",
-        "TCS.NS": "Tata Consultancy Services",
-        "HDFCBANK.NS": "HDFC Bank",
-        "INFY.NS": "Infosys",
-        "ICICIBANK.NS": "ICICI Bank",
-    },
-    "United States": {
-        "AAPL": "Apple",
-        "MSFT": "Microsoft",
-        "NVDA": "NVIDIA",
-        "AMZN": "Amazon",
-        "JPM": "JPMorgan Chase",
-    },
-}
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -310,6 +339,127 @@ def fetch_stock_ratios(ticker: str) -> dict:
             except ValueError:
                 continue
     return ratios
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_company_news(company_name: str, ticker: str) -> list[dict]:
+    headers = {"User-Agent": "Mozilla/5.0"}
+    response = requests.get(
+        "https://query2.finance.yahoo.com/v1/finance/search",
+        params={"q": company_name, "quotesCount": 1, "newsCount": 10},
+        headers=headers,
+        timeout=12,
+    )
+    response.raise_for_status()
+    news = [
+        {
+            "title": item.get("title", "").strip(),
+            "publisher": item.get("publisher", "Yahoo Finance"),
+            "link": item.get("link", ""),
+        }
+        for item in response.json().get("news", [])
+        if item.get("title")
+    ]
+    if news:
+        return news
+
+    google_news_url = (
+        "https://news.google.com/rss/search"
+        f"?q={company_name.replace(' ', '+')}+stock&hl=en-US&gl=US&ceid=US%3Aen"
+    )
+    response = requests.get(google_news_url, headers=headers, timeout=12)
+    response.raise_for_status()
+    root = ElementTree.fromstring(response.content)
+    return [
+        {
+            "title": (item.findtext("title") or "").strip(),
+            "publisher": (item.findtext("source") or "Google News").strip(),
+            "link": (item.findtext("link") or "").strip(),
+        }
+        for item in root.findall("./channel/item")
+        if item.findtext("title")
+    ][:10]
+
+
+def analyze_news_sentiment(headlines: list[dict]) -> dict:
+    positive_terms = {
+        "beat": 1.2,
+        "bullish": 1.4,
+        "dividend": 0.8,
+        "expansion": 1.0,
+        "gain": 1.0,
+        "growth": 1.1,
+        "partnership": 0.8,
+        "profit": 1.1,
+        "rally": 1.2,
+        "record": 1.0,
+        "strong": 1.0,
+        "upgrade": 1.3,
+    }
+    negative_terms = {
+        "cut": -1.0,
+        "decline": -1.1,
+        "downgrade": -1.3,
+        "drop": -1.0,
+        "fraud": -1.5,
+        "lawsuit": -1.2,
+        "loss": -1.2,
+        "miss": -1.1,
+        "plunge": -1.4,
+        "probe": -1.1,
+        "recession": -1.4,
+        "slump": -1.2,
+        "warning": -1.0,
+        "weak": -1.0,
+    }
+
+    rows = []
+    overall_score = 0.0
+    for headline in headlines:
+        searchable = headline["title"].casefold()
+        matched = []
+        score = 0.0
+        for term, weight in positive_terms.items():
+            if term in searchable:
+                matched.append((term, weight))
+                score += weight
+        for term, weight in negative_terms.items():
+            if term in searchable:
+                matched.append((term, weight))
+                score += weight
+
+        if score > 0.35:
+            label = "Positive"
+        elif score < -0.35:
+            label = "Negative"
+        else:
+            label = "Neutral"
+        confidence = min(0.95, 0.45 + 0.15 * len(matched))
+        overall_score += score
+        rows.append(
+            {
+                "Headline": headline["title"],
+                "Publisher": headline["publisher"],
+                "Sentiment": label,
+                "Confidence": f"{confidence:.0%}",
+                "Link": headline["link"],
+            }
+        )
+
+    if not rows:
+        return {"label": "N/A", "score": 0.0, "rows": rows}
+    average_score = overall_score / len(rows)
+    if average_score > 0.35:
+        label = "Positive"
+    elif average_score < -0.35:
+        label = "Negative"
+    else:
+        label = "Neutral"
+    return {
+        "label": label,
+        "score": average_score,
+        "rows": rows,
+    }
 
 
 MARKET_INDICES = {
@@ -478,110 +628,6 @@ def format_ratio(value: float | None, ratio_type: str) -> str:
     return f"{value:.2f}"
 
 
-def load_screener_data(stock_options: dict[str, str]) -> tuple[list[dict], dict, list[str]]:
-    rows = []
-    prices = {}
-    errors = []
-
-    def fetch(ticker: str) -> tuple[str, dict]:
-        return ticker, fetch_historical_prices(ticker)
-
-    with ThreadPoolExecutor(max_workers=len(stock_options)) as executor:
-        futures = [executor.submit(fetch, ticker) for ticker in stock_options]
-        for future in futures:
-            try:
-                ticker, data = future.result()
-                points = data["points"]
-                prices[ticker] = data
-                rows.append(
-                    {
-                        "Stock": stock_options[ticker],
-                        "Ticker": ticker,
-                        "1D": format_percentage(calculate_return(points, 1)),
-                        "1W": format_percentage(calculate_return(points, 7)),
-                        "1M": format_percentage(calculate_return(points, 30)),
-                        "3M": format_percentage(calculate_return(points, 90)),
-                        "1Y": format_percentage(calculate_return(points, 365)),
-                    }
-                )
-            except RuntimeError as error:
-                errors.append(str(error))
-
-    return rows, prices, errors
-
-
-def stock_screener_section():
-    with st.container(key="stock_screener"):
-        st.markdown('<div class="market-kicker">Stock Screener</div>', unsafe_allow_html=True)
-        st.header("Historical performance")
-        st.caption("Compare recent returns across a small market watchlist.")
-
-        screener_market = st.pills(
-            "Screener market",
-            ("India", "United States"),
-            default="India",
-            format_func=lambda market: "🇮🇳 India" if market == "India" else "🇺🇸 US",
-            key="screener_market_selector",
-            selection_mode="single",
-        )
-        stock_options = SCREENER_STOCKS[screener_market]
-        selected_ticker = st.selectbox(
-            "Stock",
-            list(stock_options),
-            format_func=lambda ticker: f"{stock_options[ticker]} ({ticker})",
-            key=f"screener_stock_{screener_market}",
-        )
-
-        if st.button("Load historical performance", type="primary"):
-            with st.spinner("Loading historical prices..."):
-                rows, prices, errors = load_screener_data(stock_options)
-            st.session_state["screener_rows"] = rows
-            st.session_state["screener_prices"] = prices
-            st.session_state["screener_market"] = screener_market
-            st.session_state["screener_errors"] = errors
-
-        if st.session_state.get("screener_market") == screener_market:
-            rows = st.session_state.get("screener_rows", [])
-            errors = st.session_state.get("screener_errors", [])
-            if rows:
-                st.dataframe(rows, hide_index=True, width="stretch")
-            for error in errors:
-                st.error(error)
-
-            prices = st.session_state.get("screener_prices", {})
-            if selected_ticker in prices:
-                data = prices[selected_ticker]
-                points = data["points"]
-                chart_period = st.selectbox(
-                    "Chart period",
-                    ("1M", "3M", "6M", "1Y"),
-                    key=f"screener_period_{screener_market}",
-                )
-                period_days = {"1M": 30, "3M": 90, "6M": 180, "1Y": 365}[chart_period]
-                cutoff = points[-1]["timestamp"] - timedelta(days=period_days)
-                chart_points = [point for point in points if point["timestamp"] >= cutoff]
-                period_return = (
-                    (chart_points[-1]["close"] / chart_points[0]["close"] - 1) * 100
-                    if len(chart_points) >= 2 and chart_points[0]["close"] != 0
-                    else None
-                )
-                currency_symbol = {"USD": "$", "INR": "₹"}.get(data["currency"], "")
-
-                metric_columns = st.columns(2)
-                metric_columns[0].metric(
-                    "Latest close",
-                    f"{currency_symbol}{points[-1]['close']:,.2f}",
-                )
-                metric_columns[1].metric(
-                    f"{chart_period} return",
-                    format_percentage(period_return),
-                )
-                st.line_chart({"Close": [point["close"] for point in chart_points]})
-
-
-stock_screener_section()
-
-
 @st.dialog("Company Stock Screener", width="large")
 def company_screener_dialog():
     st.caption("Search for a company to view trends, valuation, and key financial ratios.")
@@ -687,6 +733,46 @@ def company_screener_dialog():
                 ratio_specs[row_start : row_start + 5],
             ):
                 column.metric(label, format_ratio(ratios.get(field), ratio_type))
+
+        st.markdown("### News sentiment")
+        st.caption("Sentiment is estimated from recent headline wording.")
+        if st.button("Analyze recent news", type="primary"):
+            try:
+                with st.spinner("Loading and analyzing recent news..."):
+                    news = fetch_company_news(selected_company["name"], screener_data["symbol"])
+                    sentiment = analyze_news_sentiment(news)
+                st.session_state["company_news_sentiment"] = sentiment
+                st.session_state["company_news_symbol"] = screener_data["symbol"]
+            except (
+                requests.RequestException,
+                ElementTree.ParseError,
+                KeyError,
+                TypeError,
+                ValueError,
+            ) as error:
+                st.error(f"Could not analyze news sentiment: {error}")
+
+        sentiment = st.session_state.get("company_news_sentiment")
+        if (
+            isinstance(sentiment, dict)
+            and st.session_state.get("company_news_symbol") == screener_data["symbol"]
+        ):
+            sentiment_columns = st.columns(3)
+            sentiment_columns[0].metric("Overall sentiment", sentiment["label"])
+            sentiment_columns[1].metric("Average score", f"{sentiment['score']:+.2f}")
+            sentiment_columns[2].metric(
+                "Headlines analyzed",
+                len(sentiment["rows"]),
+            )
+            if sentiment["rows"]:
+                st.dataframe(
+                    sentiment["rows"],
+                    hide_index=True,
+                    width="stretch",
+                    column_config={
+                        "Link": st.column_config.LinkColumn("Article"),
+                    },
+                )
 
 
 @st.dialog("Market Overview", width="large")
@@ -1122,19 +1208,8 @@ Your Financial Assistant Agent
 
 
 if generate_clicked:
-    st.session_state["generation_dialog_open"] = True
-
-if screener_clicked:
-    st.session_state["company_screener_dialog_open"] = True
-
-if overview_clicked:
-    st.session_state["market_overview_dialog_open"] = True
-
-if st.session_state.get("generation_dialog_open", False):
     generation_dialog()
-
-if st.session_state.get("company_screener_dialog_open", False):
+elif screener_clicked:
     company_screener_dialog()
-
-if st.session_state.get("market_overview_dialog_open", False):
+elif overview_clicked:
     market_overview_dialog()
