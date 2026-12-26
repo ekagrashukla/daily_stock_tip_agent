@@ -61,8 +61,7 @@ st.markdown(
     [data-testid="stHeader"] { background: transparent; }
     .block-container { width: 100%; max-width: none; padding: 0 !important; margin: 0 !important; }
     [data-testid="stSidebar"] {
-        background: #e9eeea;
-        border-right: 1px solid var(--market-line);
+        display: none !important;
     }
     [data-testid="stSidebar"] * { color: var(--market-ink); }
     h1, h2, h3 {
@@ -100,27 +99,33 @@ st.markdown(
     .st-key-market_hero [data-testid="stElementContainer"]:has(.big-bull-wordmark) {
         position: static;
     }
-    .st-key-hero_actions {
+    .st-key-hero_actions,
+    .st-key-hero_actions_second {
         position: absolute;
         top: 62%;
         left: 50%;
-        width: 90vw;
+        width: 100vw;
         transform: translateX(-50%);
         z-index: 2;
         display: flex;
         flex-direction: row;
         justify-content: center;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         gap: 1rem;
     }
-    .st-key-hero_actions div[data-testid="stButton"] {
+    .st-key-hero_actions_second {
+        top: 72%;
+    }
+    .st-key-hero_actions div[data-testid="stButton"],
+    .st-key-hero_actions_second div[data-testid="stButton"] {
         position: relative;
         top: auto;
         left: auto;
         width: max-content;
         transform: none;
     }
-    .st-key-hero_actions div[data-testid="stButton"] > button {
+    .st-key-hero_actions div[data-testid="stButton"] > button,
+    .st-key-hero_actions_second div[data-testid="stButton"] > button {
         width: auto;
         min-height: 3.2rem;
         padding: 0.25rem 1.8rem;
@@ -139,20 +144,237 @@ st.markdown(
             border-color 220ms ease,
             box-shadow 220ms ease;
     }
-    .st-key-hero_actions div[data-testid="stButton"] > button:hover {
+    .st-key-hero_actions div[data-testid="stButton"] > button:hover,
+    .st-key-hero_actions_second div[data-testid="stButton"] > button:hover {
         background: rgba(255, 255, 255, 0.38);
         border-color: #fff;
         color: #fff;
         transform: translateY(-1px);
     }
-    .st-key-hero_actions div[data-testid="stButton"] > button:active {
+    .st-key-hero_actions div[data-testid="stButton"] > button:active,
+    .st-key-hero_actions_second div[data-testid="stButton"] > button:active {
         transform: translateY(0) scale(0.96);
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+    .st-key-hero_actions button:disabled,
+    .st-key-hero_actions_second button:disabled {
+        opacity: 1;
+        filter: none;
+        cursor: not-allowed;
+        min-height: 3.2rem;
+        color: rgba(255, 255, 255, 0.92) !important;
+        background: rgba(248, 248, 242, 0.22) !important;
+        border: 1px solid rgba(255, 255, 255, 0.78) !important;
+        border-radius: 999px !important;
+        padding: 0.25rem 1.8rem !important;
+        font-weight: 800 !important;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+        box-shadow:
+            0 8px 26px rgba(0, 0, 0, 0.28),
+            inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+        backdrop-filter: blur(14px) saturate(140%);
+        -webkit-backdrop-filter: blur(14px) saturate(140%);
+    }
+    .st-key-hero_actions button:disabled:hover,
+    .st-key-hero_actions_second button:disabled:hover {
+        transform: none;
+        border-color: rgba(255, 255, 255, 0.78) !important;
+        color: rgba(255, 255, 255, 0.92) !important;
+    }
+    .st-key-support_us {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        z-index: 1000000;
+    }
+    .st-key-online_users {
+        position: fixed;
+        top: 16px;
+        left: 16px;
+        z-index: 1000000;
+    }
+    .st-key-disclaimer_button {
+        position: fixed;
+        top: 16px;
+        right: 132px;
+        z-index: 1000000;
+    }
+    .st-key-about_button {
+        position: fixed;
+        top: 16px;
+        right: 250px;
+        z-index: 1000000;
+    }
+    .st-key-faq_button {
+        position: fixed;
+        top: 16px;
+        right: 340px;
+        z-index: 1000000;
+    }
+    .st-key-support_us button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 36px;
+        min-height: 36px;
+        padding: 0 14px;
+        border: 1px solid rgba(255, 255, 255, 0.22) !important;
+        border-radius: 9999px;
+        background: rgba(18, 8, 6, 0.65) !important;
+        color: rgba(255, 255, 255, 0.92) !important;
+        font: 600 0 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        box-shadow:
+            0 4px 16px rgba(0, 0, 0, 0.4),
+            inset 0 1px 1px rgba(255, 255, 255, 0.15);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        cursor: pointer;
+        white-space: nowrap;
+        flex-wrap: nowrap;
+        transition: border-color 180ms ease, color 180ms ease, transform 180ms ease;
+    }
+    .st-key-online_users button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 36px;
+        min-height: 36px;
+        padding: 0 14px;
+        border: 1px solid rgba(255, 255, 255, 0.22) !important;
+        border-radius: 9999px;
+        background: rgba(18, 8, 6, 0.65) !important;
+        color: rgba(255, 255, 255, 0.92) !important;
+        font: 600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        box-shadow:
+            0 4px 16px rgba(0, 0, 0, 0.4),
+            inset 0 1px 1px rgba(255, 255, 255, 0.15);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        cursor: default;
+        white-space: nowrap;
+        opacity: 1 !important;
+        filter: none !important;
+    }
+    .st-key-online_users button p {
+        display: none;
+    }
+    .st-key-online_users button::before {
+        content: "🟢";
+        font-size: 11px;
+        line-height: 1;
+        animation: online-dot-pulse 1.6s ease-in-out infinite;
+    }
+    .st-key-online_users button::after {
+        content: "1 online";
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1;
+    }
+    @keyframes online-dot-pulse {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.65; transform: scale(0.85); }
+    }
+    .st-key-support_us button > div,
+    .st-key-support_us button > div > span,
+    .st-key-support_us button > div > span > span,
+    .st-key-support_us button [data-testid="stMarkdownContainer"] {
+        display: contents !important;
+        white-space: nowrap;
+    }
+    .st-key-support_us button p {
+        display: none;
+    }
+    .st-key-support_us button::before {
+        content: "❤️";
+        font-size: 12px;
+        line-height: 1;
+        animation: support-heart-pulse 1.6s ease-in-out infinite;
+    }
+    .st-key-support_us button::after {
+        content: "Support us";
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1;
+    }
+    .st-key-disclaimer_button button,
+    .st-key-about_button button,
+    .st-key-faq_button button {
+        height: 36px;
+        min-height: 36px;
+        padding: 0 14px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 9999px;
+        background: rgba(18, 8, 6, 0.65);
+        color: rgba(255, 255, 255, 0.92);
+        font: 600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        box-shadow:
+            0 4px 16px rgba(0, 0, 0, 0.4),
+            inset 0 1px 1px rgba(255, 255, 255, 0.15);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        white-space: nowrap;
+        transition: border-color 180ms ease, color 180ms ease, transform 180ms ease;
+    }
+    .st-key-disclaimer_button button p,
+    .st-key-about_button button p,
+    .st-key-faq_button button p {
+        display: none;
+    }
+    .st-key-disclaimer_button button::before {
+        content: "⚠️";
+        font-size: 12px;
+        line-height: 1;
+        margin-right: 6px;
+    }
+    .st-key-disclaimer_button button::after {
+        content: "Disclaimer";
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1;
+    }
+    .st-key-support_us button:hover,
+    .st-key-disclaimer_button button:hover,
+    .st-key-about_button button:hover,
+    .st-key-faq_button button:hover {
+        border-color: rgba(251, 191, 36, 0.5) !important;
+        color: #fde68a !important;
+        transform: translateY(-1px) !important;
+    }
+    .st-key-about_button button::after {
+        content: "ℹ️ About";
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1;
+    }
+    .st-key-faq_button button::after {
+        content: "❓ FAQ";
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1;
+    }
+    .st-key-about_button button:disabled,
+    .st-key-faq_button button:disabled {
+        cursor: not-allowed;
+        opacity: 1;
+        color: rgba(255, 255, 255, 0.92);
+        border-color: rgba(255, 255, 255, 0.32);
+        background: rgba(18, 8, 6, 0.78);
+        filter: none;
+    }
+    .st-key-about_button button:disabled p,
+    .st-key-faq_button button:disabled p {
+        display: none;
+    }
+    @keyframes support-heart-pulse {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.12); }
     }
     .st-key-minimize_stock_recommendation button,
     .st-key-minimize_company_screener button,
     .st-key-minimize_market_overview button,
-    .st-key-minimize_stock_comparison button {
+    .st-key-minimize_stock_comparison button,
+    .st-key-minimize_support button,
+    .st-key-minimize_disclaimer button {
         width: 22px;
         min-width: 22px;
         height: 22px;
@@ -173,7 +395,9 @@ st.markdown(
     .st-key-minimize_stock_recommendation,
     .st-key-minimize_company_screener,
     .st-key-minimize_market_overview,
-    .st-key-minimize_stock_comparison {
+    .st-key-minimize_stock_comparison,
+    .st-key-minimize_support,
+    .st-key-minimize_disclaimer {
         position: absolute;
         top: 18px;
         right: 18px;
@@ -185,16 +409,54 @@ st.markdown(
     .st-key-minimize_stock_recommendation button:hover,
     .st-key-minimize_company_screener button:hover,
     .st-key-minimize_market_overview button:hover,
-    .st-key-minimize_stock_comparison button:hover {
+    .st-key-minimize_stock_comparison button:hover,
+    .st-key-minimize_support button:hover,
+    .st-key-minimize_disclaimer button:hover {
         filter: brightness(1.08);
         transform: scale(1.08);
     }
+    .st-key-support_dialog_content,
+    .st-key-support_dialog_content [data-testid="stMarkdownContainer"],
+    .st-key-support_dialog_content [data-testid="stCaptionContainer"] {
+        text-align: center;
+    }
+    .st-key-support_dialog_content {
+        align-items: center !important;
+    }
+    .st-key-support_dialog_content [data-testid="stImage"] img {
+        display: block;
+        margin: 0 auto;
+    }
+    .st-key-support_dialog_content [data-testid="stDownloadButton"] {
+        display: flex;
+        justify-content: center;
+    }
+    .st-key-support_dialog_content [data-testid="stDownloadButton"] button {
+        margin: 0 auto;
+    }
     @media (max-width: 640px) {
         .st-key-hero_actions { top: 68%; gap: 0.55rem; }
+        .st-key-hero_actions_second { top: 78%; gap: 0.55rem; }
         .st-key-hero_actions div[data-testid="stButton"] > button {
             min-height: 2.9rem;
             padding: 0.2rem 1.1rem;
             font-size: 0.9rem;
+        }
+        .st-key-hero_actions_second div[data-testid="stButton"] > button {
+            min-height: 2.9rem;
+            padding: 0.2rem 1.1rem;
+            font-size: 0.9rem;
+        }
+    }
+    @media (max-width: 800px) {
+        .st-key-hero_actions,
+        .st-key-hero_actions_second {
+            gap: 0.55rem;
+        }
+        .st-key-hero_actions div[data-testid="stButton"] > button,
+        .st-key-hero_actions_second div[data-testid="stButton"] > button {
+            padding: 0.2rem 0.85rem;
+            font-size: 0.85rem;
         }
     }
     .market-kicker {
@@ -334,6 +596,57 @@ with st.container(key="market_hero"):
         screener_clicked = st.button("Stock Screener", type="primary")
         overview_clicked = st.button("Market Overview", type="primary")
         comparison_clicked = st.button("Stock Comparison", type="primary")
+    with st.container(key="hero_actions_second", horizontal=True):
+        ai_stocks_clicked = st.button(
+            "AI Stocks Q&A",
+            key="ai_stocks_qa",
+            disabled=True,
+            help="Paid Feature - Coming Soon",
+        )
+        industry_screener_clicked = st.button(
+            "Industry Screener",
+            key="industry_screener",
+            disabled=True,
+            help="Paid Feature - Coming Soon",
+        )
+        market_heatmap_clicked = st.button(
+            "Market Heatmap",
+            key="market_heatmap",
+            disabled=True,
+            help="Paid Feature - Coming Soon",
+        )
+        watchlist_clicked = st.button(
+            "Personal Watchlist",
+            key="personal_watchlist",
+            disabled=True,
+            help="Paid Feature - Coming Soon",
+        )
+
+online_users = st.button(
+    "1 online",
+    key="online_users",
+    disabled=True,
+)
+disclaimer_clicked = st.button(
+    "⚠️ Disclaimer",
+    key="disclaimer_button",
+)
+about_clicked = st.button(
+    "About",
+    key="about_button",
+    disabled=True,
+    help="To be implemented",
+)
+faq_clicked = st.button(
+    "FAQ",
+    key="faq_button",
+    disabled=True,
+    help="To be implemented",
+)
+support_clicked = st.button(
+    "Support us",
+    key="support_us",
+)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -808,7 +1121,7 @@ def render_dialog_close_animation(target_label: str):
             const root = window.parent.document;
             const dialog = root.querySelector('[data-testid="stDialog"]');
             const target = Array.from(root.querySelectorAll('[data-testid="stButton"] button'))
-                .find(button => button.textContent.trim() === "{target_label_json}");
+                .find(button => button.textContent.trim().includes("{target_label_json}"));
             if (!dialog || !target) return;
             dialog.getAnimations().forEach(animation => animation.cancel());
             dialog.style.animation = "none";
@@ -1191,6 +1504,60 @@ def stock_comparison_dialog():
         st.dataframe(ratio_rows, hide_index=True, width="stretch")
 
 
+@st.dialog("Support Big Bull", width="small", dismissible=False)
+def support_dialog():
+    if (
+        st.session_state.get("closing_dialog", False)
+        and not st.session_state.get("close_animation_started", False)
+    ):
+        st.session_state["close_animation_started"] = True
+        render_dialog_close_animation("Support us")
+    render_minimize_control(
+        "minimize_support",
+        "Support us",
+    )
+    with st.container(key="support_dialog_content"):
+        st.markdown("### Support Big Bull")
+        st.write(
+            "Help keep Big Bull running smoothly. You can support the project with "
+            "any amount using the QR code below."
+        )
+        qr_path = Path(__file__).resolve().parent / "assets" / "qr.jpg"
+        st.image(qr_path, width=280)
+        st.download_button(
+            "Download QR Code",
+            data=qr_path.read_bytes(),
+            file_name="big-bull-support-qr.jpg",
+            mime="image/jpeg",
+            type="primary",
+        )
+        st.caption("Save it and scan with any UPI app.")
+
+
+@st.dialog("Disclaimer", width="small", dismissible=False)
+def disclaimer_dialog():
+        if (
+            st.session_state.get("closing_dialog", False)
+            and not st.session_state.get("close_animation_started", False)
+        ):
+            st.session_state["close_animation_started"] = True
+            render_dialog_close_animation("Disclaimer")
+        render_minimize_control(
+            "minimize_disclaimer",
+            "Disclaimer",
+        )
+        st.markdown("### Disclaimer")
+        st.write(
+            "big-bull.streamlit.app is not a SEBI-regulated entity. The recommendations, "
+            "screener data, charts, ratios, and news analysis are for informational purposes "
+            "only and do not constitute investment advice."
+        )
+        st.write(
+            "Please conduct your own research and consult a SEBI-registered adviser before "
+            "making investment decisions."
+        )
+
+
 @st.dialog("Market Overview", width="large", dismissible=False)
 def market_overview_dialog():
     if (
@@ -1302,19 +1669,6 @@ def market_overview_dialog():
         column.markdown(f"#### {label}")
         column.dataframe(rows, hide_index=True, width="stretch")
 
-
-# Sidebar Configuration loading defaults from environment variables securely
-st.sidebar.divider()
-st.sidebar.markdown(
-    """
-    **Disclaimer**
-
-    big-bull.streamlit.app is not a SEBI-regulated entity. The recommendations,
-    screener data, charts, ratios, and news analysis are for informational purposes
-    only and do not constitute investment advice. Please conduct your own research
-    and consult a SEBI-registered adviser before making investment decisions.
-    """
-)
 
 sender_email = os.getenv("SENDER_EMAIL", "").strip()
 sender_pwd = "".join(os.getenv("SENDER_PASSWORD", "").split())
@@ -1672,6 +2026,10 @@ elif overview_clicked:
     st.session_state["active_dialog"] = "overview"
 elif comparison_clicked:
     st.session_state["active_dialog"] = "comparison"
+elif support_clicked:
+    st.session_state["active_dialog"] = "support"
+elif disclaimer_clicked:
+    st.session_state["active_dialog"] = "disclaimer"
 
 active_dialog = st.session_state.get("active_dialog")
 if active_dialog == "generation":
@@ -1682,3 +2040,7 @@ elif active_dialog == "overview":
     market_overview_dialog()
 elif active_dialog == "comparison":
     stock_comparison_dialog()
+elif active_dialog == "support":
+    support_dialog()
+elif active_dialog == "disclaimer":
+    disclaimer_dialog()
