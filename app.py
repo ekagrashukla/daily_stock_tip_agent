@@ -8,12 +8,20 @@ import smtplib
 import ssl
 import re
 import time
+import uuid
+import binascii
+import hashlib
+import hmac
+import secrets
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
+from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError, PyMongoError
+from streamlit_autorefresh import st_autorefresh
 from pydantic import BaseModel, Field
 from xml.etree import ElementTree
 from pydantic_ai import Agent
@@ -27,6 +35,149 @@ from dotenv import load_dotenv
 
 # Load variables from .env file
 load_dotenv()
+
+
+def get_secret(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if value:
+        return value
+    try:
+        return str(st.secrets.get(name, "")).strip()
+    except (FileNotFoundError, KeyError):
+        return ""
+
+
+def get_mongodb_uri() -> str:
+    uri = get_secret("MONGODB_URI")
+    password = get_secret("MONGODB_PASSWORD")
+    if uri:
+        if "<db_password>" in uri:
+            if not password:
+                raise RuntimeError("MONGODB_PASSWORD is not configured")
+            uri = uri.replace("<db_password>", quote(password, safe=""))
+        return uri
+    if password:
+        return (
+            "mongodb+srv://ekagra:"
+            f"{quote(password, safe='')}"
+            "@helloworld.14g3m.mongodb.net/qosh"
+        )
+    raise RuntimeError("MONGODB_URI or MONGODB_PASSWORD is not configured")
+
+
+@st.cache_resource(ttl=3600, show_spinner=False)
+def get_mongodb_client(uri: str) -> MongoClient:
+    client = MongoClient(
+        uri,
+        serverSelectionTimeoutMS=5000,
+        connectTimeoutMS=5000,
+    )
+    client.admin.command("ping")
+    return client
+
+
+def get_qosh_database():
+    database_name = get_secret("MONGODB_DB") or "qosh"
+    return get_mongodb_client(get_mongodb_uri())[database_name]
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        600_000,
+    )
+    return (
+        "$pbkdf2_sha256$600000$"
+        f"{base64.urlsafe_b64encode(salt).decode('ascii').rstrip('=')}$"
+        f"{base64.urlsafe_b64encode(digest).decode('ascii').rstrip('=')}"
+    )
+
+
+def verify_password(password: str, encoded_hash: str) -> bool:
+    try:
+        algorithm, iterations, salt_text, digest_text = encoded_hash.split("$")[1:]
+        if algorithm != "pbkdf2_sha256":
+            return False
+        salt = base64.urlsafe_b64decode(salt_text + "=" * (-len(salt_text) % 4))
+        expected = base64.urlsafe_b64decode(digest_text + "=" * (-len(digest_text) % 4))
+        actual = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode("utf-8"),
+            salt,
+            int(iterations),
+        )
+        return hmac.compare_digest(actual, expected)
+    except (binascii.Error, ValueError, TypeError):
+        return False
+
+
+def register_user(database, name: str, email: str, password: str) -> tuple[dict | None, str | None]:
+    name = name.strip()
+    email = email.strip().casefold()
+    if not name:
+        return None, "Enter your name."
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return None, "Enter a valid email address."
+    if len(password) < 8:
+        return None, "Password must be at least 8 characters."
+
+    users = database["users"]
+    users.create_index("email", unique=True)
+    now = datetime.now(timezone.utc)
+    try:
+        result = users.insert_one(
+            {
+                "name": name,
+                "email": email,
+                "password_hash": hash_password(password),
+                "created_at": now,
+            }
+        )
+    except DuplicateKeyError:
+        return None, "An account with this email already exists."
+    except PyMongoError as error:
+        return None, f"Could not create account: {error}"
+
+    return {
+        "id": str(result.inserted_id),
+        "name": name,
+        "email": email,
+    }, None
+
+
+def authenticate_user(database, email: str, password: str) -> tuple[dict | None, str | None]:
+    email = email.strip().casefold()
+    user = database["users"].find_one({"email": email})
+    if user is None or not verify_password(password, user.get("password_hash", "")):
+        return None, "Invalid email or password."
+    return {
+        "id": str(user["_id"]),
+        "name": user.get("name", ""),
+        "email": user["email"],
+    }, None
+
+
+def get_online_user_count() -> tuple[int | None, str | None]:
+    try:
+        database = get_qosh_database()
+        session_id = st.session_state.setdefault("presence_id", str(uuid.uuid4()))
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(seconds=60)
+        presence = database["online_presence"]
+        presence.update_one(
+            {"session_id": session_id},
+            {"$set": {"last_seen": now}},
+            upsert=True,
+        )
+        presence.delete_many({"last_seen": {"$lt": cutoff}})
+        return presence.count_documents({"last_seen": {"$gte": cutoff}}), None
+    except (PyMongoError, RuntimeError) as error:
+        return None, f"MongoDB presence unavailable: {error}"
+
+
 market_background = base64.b64encode(
     (Path(__file__).resolve().parent / "assets" / "new_bg.png").read_bytes()
 ).decode("ascii")
@@ -99,9 +250,9 @@ st.markdown(
     }
     .qosh-tagline {
         position: absolute;
-        top: calc(31% + clamp(6.2rem, 10vw, 10rem));
+        top: calc(31% + clamp(5.2rem, 13vw, 13rem));
         left: 50%;
-        z-index: 1;
+        z-index: 2;
         transform: translateX(-50%);
         margin: 0;
         color: rgba(255, 248, 220, 0.92);
@@ -113,24 +264,40 @@ st.markdown(
         text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
         pointer-events: none;
     }
+    .qosh-tagline::after {
+        content: "";
+        position: absolute;
+        inset: -8px -16px;
+        z-index: -1;
+        background: rgba(9, 15, 17, 0.22);
+        border-radius: 999px;
+        filter: blur(8px);
+    }
     .st-key-market_hero [data-testid="stElementContainer"]:has(.qosh-wordmark) {
         position: static;
     }
     .st-key-market_hero [data-testid="stElementContainer"]:has(.qosh-tagline) {
         position: static;
     }
+    @media (min-width: 1000px) {
+        .qosh-tagline {
+            top: calc(31% + 11rem);
+        }
+    }
     .st-key-hero_actions,
     .st-key-hero_actions_second {
         position: absolute;
         top: 62%;
         left: 50%;
-        width: 100vw;
+        width: 100vw !important;
+        min-width: 100vw !important;
+        max-width: 100vw !important;
         transform: translateX(-50%);
         z-index: 2;
         display: flex;
         flex-direction: row;
         justify-content: center;
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
         gap: 1rem;
     }
     .st-key-hero_actions_second {
@@ -231,6 +398,12 @@ st.markdown(
         right: 340px;
         z-index: 1000000;
     }
+    .st-key-auth_button {
+        position: fixed;
+        top: 16px;
+        right: 418px;
+        z-index: 1000000;
+    }
     .st-key-support_us button {
         display: inline-flex;
         align-items: center;
@@ -276,19 +449,17 @@ st.markdown(
         filter: none !important;
     }
     .st-key-online_users button p {
-        display: none;
+        display: block;
+        margin: 0;
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1;
     }
     .st-key-online_users button::before {
         content: "🟢";
         font-size: 11px;
         line-height: 1;
         animation: online-dot-pulse 1.6s ease-in-out infinite;
-    }
-    .st-key-online_users button::after {
-        content: "1 online";
-        font-size: 11.5px;
-        font-weight: 600;
-        line-height: 1;
     }
     @keyframes online-dot-pulse {
         0%, 100% { opacity: 1; transform: scale(1); }
@@ -318,7 +489,8 @@ st.markdown(
     }
     .st-key-disclaimer_button button,
     .st-key-about_button button,
-    .st-key-faq_button button {
+    .st-key-faq_button button,
+    .st-key-auth_button button {
         height: 36px;
         min-height: 36px;
         padding: 0 14px;
@@ -372,6 +544,11 @@ st.markdown(
         font-weight: 600;
         line-height: 1;
     }
+    .st-key-auth_button button:hover {
+        border-color: rgba(251, 191, 36, 0.5) !important;
+        color: #fde68a !important;
+        transform: translateY(-1px) !important;
+    }
     .st-key-about_button button:disabled,
     .st-key-faq_button button:disabled {
         cursor: not-allowed;
@@ -394,7 +571,8 @@ st.markdown(
     .st-key-minimize_market_overview button,
     .st-key-minimize_stock_comparison button,
     .st-key-minimize_support button,
-    .st-key-minimize_disclaimer button {
+    .st-key-minimize_disclaimer button,
+    .st-key-minimize_auth button {
         width: 22px;
         min-width: 22px;
         height: 22px;
@@ -417,7 +595,8 @@ st.markdown(
     .st-key-minimize_market_overview,
     .st-key-minimize_stock_comparison,
     .st-key-minimize_support,
-    .st-key-minimize_disclaimer {
+    .st-key-minimize_disclaimer,
+    .st-key-minimize_auth {
         position: absolute;
         top: 18px;
         right: 18px;
@@ -431,7 +610,8 @@ st.markdown(
     .st-key-minimize_market_overview button:hover,
     .st-key-minimize_stock_comparison button:hover,
     .st-key-minimize_support button:hover,
-    .st-key-minimize_disclaimer button:hover {
+    .st-key-minimize_disclaimer button:hover,
+    .st-key-minimize_auth button:hover {
         filter: brightness(1.08);
         transform: scale(1.08);
     }
@@ -456,7 +636,10 @@ st.markdown(
     }
     @media (max-width: 640px) {
         .st-key-hero_actions { top: 68%; gap: 0.55rem; }
-        .st-key-hero_actions_second { top: 78%; gap: 0.55rem; }
+        .st-key-hero_actions_second {
+            top: calc(83% + 120px);
+            gap: 0.55rem;
+        }
         .st-key-hero_actions div[data-testid="stButton"] > button {
             min-height: 2.9rem;
             padding: 0.2rem 1.1rem;
@@ -467,6 +650,10 @@ st.markdown(
             padding: 0.2rem 1.1rem;
             font-size: 0.9rem;
         }
+        .st-key-hero_actions_second button:disabled {
+            padding: 0.2rem 1.1rem !important;
+            font-size: 0.9rem !important;
+        }
     }
     @media (max-width: 800px) {
         .st-key-hero_actions,
@@ -475,7 +662,7 @@ st.markdown(
         }
         .st-key-hero_actions div[data-testid="stButton"] > button,
         .st-key-hero_actions_second div[data-testid="stButton"] > button {
-            padding: 0.2rem 0.85rem;
+            padding: 0.2rem 0.75rem;
             font-size: 0.85rem;
         }
     }
@@ -643,8 +830,16 @@ with st.container(key="market_hero"):
             help="Paid Feature - Coming Soon",
         )
 
+st_autorefresh(interval=30_000, key="online_presence_refresh")
+online_count, online_error = get_online_user_count()
+if online_count is not None:
+    st.session_state["last_online_count"] = online_count
+elif st.session_state.get("last_online_count") is not None:
+    online_count = st.session_state["last_online_count"]
+if online_error:
+    st.error(online_error)
 online_users = st.button(
-    "1 online",
+    f"{online_count} online" if online_count is not None else "DB unavailable",
     key="online_users",
     disabled=True,
 )
@@ -664,10 +859,23 @@ faq_clicked = st.button(
     disabled=True,
     help="To be implemented",
 )
+auth_user = st.session_state.get("auth_user")
+auth_clicked = st.button(
+    "Logout" if auth_user else "Login / Sign Up",
+    key="auth_button",
+)
 support_clicked = st.button(
     "Support us",
     key="support_us",
 )
+
+if auth_clicked:
+    if auth_user:
+        st.session_state.pop("auth_user", None)
+        st.session_state["active_dialog"] = None
+        st.rerun()
+    else:
+        st.session_state["active_dialog"] = "auth"
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -1518,6 +1726,87 @@ def support_dialog():
         st.caption("Save it and scan with any UPI app.")
 
 
+@st.dialog("Login / Sign Up", width="small", dismissible=False)
+def auth_dialog():
+    if (
+        st.session_state.get("closing_dialog", False)
+        and not st.session_state.get("close_animation_started", False)
+    ):
+        st.session_state["close_animation_started"] = True
+        render_dialog_close_animation("Login / Sign Up")
+    render_minimize_control(
+        "minimize_auth",
+        "Login / Sign Up",
+    )
+
+    signup_tab, login_tab = st.tabs(("Sign Up", "Login"))
+    with signup_tab:
+        with st.form("signup_form"):
+            signup_name = st.text_input("Name", key="signup_name")
+            signup_email = st.text_input("Email", key="signup_email")
+            signup_password = st.text_input(
+                "Password",
+                type="password",
+                key="signup_password",
+            )
+            signup_confirm = st.text_input(
+                "Confirm password",
+                type="password",
+                key="signup_confirm",
+            )
+            signup_submitted = st.form_submit_button("Create account", type="primary")
+
+        if signup_submitted:
+            if signup_password != signup_confirm:
+                st.error("Passwords do not match.")
+            else:
+                try:
+                    user, error = register_user(
+                        get_qosh_database(),
+                        signup_name,
+                        signup_email,
+                        signup_password,
+                    )
+                except (PyMongoError, RuntimeError) as database_error:
+                    st.error(f"Could not create account: {database_error}")
+                else:
+                    if error:
+                        st.error(error)
+                    elif user:
+                        st.session_state["auth_user"] = user
+                        st.session_state["active_dialog"] = None
+                        st.success("Account created and logged in.")
+                        st.rerun()
+
+    with login_tab:
+        with st.form("login_form"):
+            login_email = st.text_input("Email", key="login_email")
+            login_password = st.text_input(
+                "Password",
+                type="password",
+                key="login_password",
+            )
+            login_submitted = st.form_submit_button("Login", type="primary")
+
+        if login_submitted:
+            try:
+                user, error = authenticate_user(
+                    get_qosh_database(),
+                    login_email,
+                    login_password,
+                )
+            except (PyMongoError, RuntimeError) as database_error:
+                st.error(f"Could not login: {database_error}")
+            else:
+                if error:
+                    st.error(error)
+                elif user:
+                    st.session_state["auth_user"] = user
+                    st.session_state["active_dialog"] = None
+                    st.success(f"Welcome back, {user['name']}!")
+                    st.rerun()
+
+
 @st.dialog("Disclaimer", width="small", dismissible=False)
 def disclaimer_dialog():
         if (
@@ -2026,5 +2315,7 @@ elif active_dialog == "comparison":
     stock_comparison_dialog()
 elif active_dialog == "support":
     support_dialog()
+elif active_dialog == "auth":
+    auth_dialog()
 elif active_dialog == "disclaimer":
     disclaimer_dialog()

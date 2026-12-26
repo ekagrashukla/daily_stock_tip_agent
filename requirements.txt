@@ -3,3 +3,5 @@ pydantic-ai
 beautifulsoup4
 requests
 python-dotenv
+pymongo[srv]
+streamlit-autorefresh
