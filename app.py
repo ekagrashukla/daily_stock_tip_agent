@@ -404,6 +404,69 @@ st.markdown(
         right: 418px;
         z-index: 1000000;
     }
+    .st-key-auth_name button {
+        min-height: 36px;
+        display: flex;
+        align-items: center;
+        padding: 0 14px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 9999px;
+        background: rgba(18, 8, 6, 0.65);
+        color: rgba(255, 255, 255, 0.92);
+        font: 600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        box-shadow:
+            0 4px 16px rgba(0, 0, 0, 0.4),
+            inset 0 1px 1px rgba(255, 255, 255, 0.15);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        cursor: pointer;
+        white-space: nowrap;
+    }
+    .st-key-auth_name {
+        position: fixed;
+        top: 16px;
+        right: 418px;
+        z-index: 1000000;
+        width: max-content;
+        height: 36px;
+    }
+    .st-key-auth_expanded {
+        position: fixed;
+        top: 58px;
+        right: 418px;
+        z-index: 1000000;
+        width: 130px;
+        padding: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 16px;
+        background: rgba(18, 8, 6, 0.88);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        animation: auth-expand-down 180ms ease-out;
+    }
+    .st-key-auth_expanded button {
+        width: 100%;
+        min-height: 36px;
+        border: none;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.92);
+        font: 600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        border-radius: 8px;
+    }
+    .st-key-auth_expanded [data-testid="stElementContainer"] {
+        width: 100% !important;
+    }
+    @keyframes auth-expand-down {
+        from {
+            opacity: 0;
+            transform: translateY(-8px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
     .st-key-support_us button {
         display: inline-flex;
         align-items: center;
@@ -860,22 +923,39 @@ faq_clicked = st.button(
     help="To be implemented",
 )
 auth_user = st.session_state.get("auth_user")
-auth_clicked = st.button(
-    "Logout" if auth_user else "Login / Sign Up",
-    key="auth_button",
-)
+if auth_user:
+    auth_menu_open = st.session_state.get("auth_menu_open", False)
+
+    auth_name_clicked = st.button(
+        f"Hi, {auth_user['name']}",
+        key="auth_name",
+    )
+    if auth_name_clicked:
+        st.session_state["auth_menu_open"] = not auth_menu_open
+    if auth_menu_open:
+        with st.container(key="auth_expanded"):
+            def handle_logout_click():
+                st.session_state.pop("auth_user", None)
+                st.session_state["auth_menu_open"] = False
+                st.session_state["active_dialog"] = None
+
+            st.button(
+                "Logout",
+                key="auth_logout",
+                on_click=handle_logout_click,
+            )
+else:
+    auth_clicked = st.button(
+        "Login / Sign Up",
+        key="auth_button",
+    )
+    if auth_clicked:
+        st.session_state["active_dialog"] = "auth"
 support_clicked = st.button(
     "Support us",
     key="support_us",
 )
 
-if auth_clicked:
-    if auth_user:
-        st.session_state.pop("auth_user", None)
-        st.session_state["active_dialog"] = None
-        st.rerun()
-    else:
-        st.session_state["active_dialog"] = "auth"
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
