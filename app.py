@@ -1113,72 +1113,35 @@ def render_minimize_control(key: str, target_selector: str):
 
 
 def render_dialog_close_animation(target_label: str):
-    target_label_json = target_label.replace("\\", "\\\\").replace('"', '\\"')
-    st.html(
-        f"""
-        <script>
-        (() => {{
-            const root = window.parent.document;
-            const dialog = root.querySelector('[data-testid="stDialog"]');
-            const target = Array.from(root.querySelectorAll('[data-testid="stButton"] button'))
-                .find(button => button.textContent.trim().includes("{target_label_json}"));
-            if (!dialog || !target) return;
-            dialog.getAnimations().forEach(animation => animation.cancel());
-            dialog.style.animation = "none";
-            dialog.style.transform = "translateY(0) scale(1)";
-            dialog.style.opacity = "1";
-            dialog.style.filter = "none";
-            dialog.style.transformOrigin = "50% 50%";
-            const dialogRect = dialog.getBoundingClientRect();
-            const targetRect = target.getBoundingClientRect();
-            const dx = targetRect.left + targetRect.width / 2 - (dialogRect.left + dialogRect.width / 2);
-            const dy = targetRect.top + targetRect.height / 2 - (dialogRect.top + dialogRect.height / 2);
-            const below = dy > 0;
-            const full = 'polygon(0 0,100% 0,100% 100%,0 100%)';
-            const funnel = below
-                ? 'polygon(0 0,100% 0,62% 100%,38% 100%)'
-                : 'polygon(38% 0,62% 0,100% 100%,0 100%)';
-            const tiny = below
-                ? 'polygon(35% 0,65% 0,52% 100%,48% 100%)'
-                : 'polygon(48% 0,52% 0,65% 100%,35% 100%)';
-            const frames = [
-                {{
-                    transform: `translate(${{dx}}px,${{dy}}px) scale(.08,.04)`,
-                    clipPath: tiny,
-                    opacity: 0.6,
-                    offset: 0,
-                }},
-                {{
-                    transform: `translate(${{dx * .55}}px,${{dy * .55}}px) scale(.45,.35) skewX(${{below ? -6 : 6}}deg)`,
-                    clipPath: funnel,
-                    opacity: 1,
-                    offset: .45,
-                }},
-                {{
-                    transform: `translate(${{dx * .12}}px,${{dy * .12}}px) scale(.9,.9)`,
-                    clipPath: funnel,
-                    opacity: 1,
-                    offset: .8,
-                }},
-                {{
-                    transform: 'translate(0,0) scale(1,1)',
-                    clipPath: full,
-                    opacity: 1,
-                    offset: 1,
-                }},
-            ];
-            dialog.animate(frames, {{
-                duration: 550,
-                easing: 'cubic-bezier(.4,0,.2,1)',
-                direction: 'reverse',
-                fill: 'both',
-            }});
-        }})();
-        </script>
+    st.markdown(
+        """
+        <style>
+        [data-testid="stDialog"] {
+            animation: light-dialog-close 220ms cubic-bezier(0.4, 0, 1, 1) !important;
+            animation-fill-mode: both !important;
+            transform-origin: 50% 50%;
+            will-change: opacity, transform;
+        }
+        @keyframes light-dialog-close {
+            from {
+                opacity: 1;
+                transform: scale(1);
+            }
+            to {
+                opacity: 0;
+                transform: scale(0.94);
+            }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            [data-testid="stDialog"] {
+                animation: none !important;
+            }
+        }
+        </style>
         """,
-        unsafe_allow_javascript=True,
+        unsafe_allow_html=True,
     )
-    time.sleep(0.75)
+    time.sleep(0.24)
     st.session_state["closing_dialog"] = False
     st.session_state["close_animation_started"] = False
     st.session_state["active_dialog"] = None
