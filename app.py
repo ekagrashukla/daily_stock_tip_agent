@@ -341,14 +341,17 @@ def generation_dialog():
             index=market_options.index(st.session_state.get("selected_market", "India")),
         )
         selected_provider = st.selectbox("AI model", ("Sarvam", "Claude", "Groq", "Gemini"))
-        recipient_email = st.text_input(
-            "Recipient email",
-            value=st.session_state.get("recipient_email", os.getenv("RECIPIENT_EMAIL", "")),
-        ).strip()
+        email_requested = st.checkbox("Email this recommendation")
+        recipient_email = ""
+        if email_requested:
+            recipient_email = st.text_input(
+                "Recipient email",
+                value=st.session_state.get("recipient_email", os.getenv("RECIPIENT_EMAIL", "")),
+            ).strip()
         submitted = st.form_submit_button("Generate recommendation", type="primary")
 
     if submitted:
-        if not recipient_email:
+        if email_requested and not recipient_email:
             st.error("Enter a recipient email to continue.")
         else:
             stock_agent, missing_key = build_stock_agent(selected_provider, selected_market)
@@ -376,10 +379,43 @@ def generation_dialog():
                                 timeout=60,
                             )
                         st.session_state["recommendation"] = result.output.model_dump()
-                        st.session_state["recipient_email"] = recipient_email
                         st.session_state["selected_provider"] = selected_provider
                         st.session_state["selected_market"] = selected_market
                         st.session_state["recommendation_market"] = selected_market
+                        if email_requested:
+                            st.session_state["recipient_email"] = recipient_email
+                            if not sender_email or not sender_pwd:
+                                st.error("Email delivery is not fully configured.")
+                            else:
+                                with st.spinner("Sending Email Report..."):
+                                    message = MIMEMultipart()
+                                    message["From"] = sender_email
+                                    message["To"] = recipient_email
+                                    message["Subject"] = f"Daily {selected_market} Stock Advisory Recommendation"
+                                    body = f"""\
+Hello,
+
+Market: {selected_market}
+Stock: {result.output.stock_name}
+Why it is on the watchlist: {result.output.description}
+
+Best regards,
+Your Financial Assistant Agent
+"""
+                                    message.attach(MIMEText(body, "plain"))
+                                    try:
+                                        context = ssl.create_default_context()
+                                        with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as server:
+                                            server.ehlo()
+                                            server.starttls(context=context)
+                                            server.ehlo()
+                                            server.login(sender_email, sender_pwd)
+                                            server.sendmail(sender_email, recipient_email, message.as_string())
+                                        st.success(
+                                            f"Gmail accepted the email for delivery to {recipient_email}."
+                                        )
+                                    except Exception as e:
+                                        st.error(f"Failed to send email. Error: {e}")
                     except Exception as e:
                         st.error(f"Error generating recommendation: {e}")
 
@@ -396,39 +432,6 @@ def generation_dialog():
         st.subheader(recommendation["stock_name"])
         st.markdown("**Why it made the rotation**")
         st.write(recommendation["description"])
-
-        if st.button("Send Email Report", key="send_email_report_dialog"):
-            current_recipient = st.session_state.get("recipient_email", "")
-            if not sender_email or not sender_pwd or not current_recipient:
-                st.error("Email delivery is not fully configured.")
-            else:
-                with st.spinner("Sending Email Report..."):
-                    message = MIMEMultipart()
-                    message["From"] = sender_email
-                    message["To"] = current_recipient
-                    message["Subject"] = f"Daily {selected_market} Stock Advisory Recommendation"
-                    body = f"""\
-Hello,
-
-Market: {selected_market}
-Stock: {recommendation['stock_name']}
-Why it is on the watchlist: {recommendation['description']}
-
-Best regards,
-Your Financial Assistant Agent
-"""
-                    message.attach(MIMEText(body, "plain"))
-                    try:
-                        context = ssl.create_default_context()
-                        with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as server:
-                            server.ehlo()
-                            server.starttls(context=context)
-                            server.ehlo()
-                            server.login(sender_email, sender_pwd)
-                            server.sendmail(sender_email, current_recipient, message.as_string())
-                        st.success(f"Gmail accepted the email for delivery to {current_recipient}.")
-                    except Exception as e:
-                        st.error(f"Failed to send email. Error: {e}")
 
 
 if generate_clicked:
