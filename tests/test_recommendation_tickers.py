@@ -2,7 +2,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
 from streamlit.testing.v1 import AppTest
+
+import recommendation_quota
+from recommendation_quota import QuotaStatus
 
 
 class RecommendationTickerTests(unittest.TestCase):
@@ -21,6 +26,11 @@ class RecommendationTickerTests(unittest.TestCase):
             ),
             patch("pymongo.MongoClient", return_value=client),
             patch("streamlit_js_eval.streamlit_js_eval", return_value=None),
+            patch("auth_sessions.load_user", side_effect=lambda *_: self.app.session_state["auth_user"]),
+            patch("recommendation_quota.get_status", return_value=QuotaStatus(3, None, 0)),
+            patch("recommendation_quota.reserve", return_value="reservation"),
+            patch("recommendation_quota.complete", return_value=QuotaStatus(2, None, 0)),
+            patch("recommendation_quota.cancel"),
         ]
         for active_patch in self.patches:
             active_patch.start()
@@ -33,6 +43,7 @@ class RecommendationTickerTests(unittest.TestCase):
             "name": "Test",
             "email": "test@example.invalid",
         }
+        self.app.session_state["auth_session_hash"] = "test-session"
 
     def response(self, quotes):
         def get(url, **kwargs):
@@ -133,10 +144,12 @@ class RecommendationTickerTests(unittest.TestCase):
         ):
             self.open_recommendation()
             next(checkbox for checkbox in self.app.checkbox if checkbox.label == "Email this recommendation").check().run()
-            next(button for button in self.app.button if button.label == "Generate recommendation").click().run()
+            next(button for button in self.app.button if button.label.startswith("Generate recommendation")).click().run()
         message = smtp.return_value.__enter__.return_value.sendmail.call_args.args[2]
         self.assertIn("Ticker: OLECTRA.NS", message)
         self.assertNotIn("OLECTRAGREEN.NS", message)
+        recommendation_quota.complete.assert_called_once()
+        recommendation_quota.cancel.assert_not_called()
         self.assertFalse(self.app.error)
 
     def test_unmatched_company_is_not_emailed(self):
@@ -158,9 +171,70 @@ class RecommendationTickerTests(unittest.TestCase):
         ):
             self.open_recommendation()
             next(checkbox for checkbox in self.app.checkbox if checkbox.label == "Email this recommendation").check().run()
-            next(button for button in self.app.button if button.label == "Generate recommendation").click().run()
+            next(button for button in self.app.button if button.label.startswith("Generate recommendation")).click().run()
         smtp.assert_not_called()
+        recommendation_quota.complete.assert_not_called()
+        recommendation_quota.cancel.assert_called_once()
         self.assertTrue(any("Could not uniquely verify" in error.value for error in self.app.error))
+
+    def test_placeholder_model_output_is_retried_without_using_an_extra_key(self):
+        quotes = [
+            {"symbol": "OLECTRA.NS", "longname": "Olectra Greentech Limited", "exchDisp": "NSE", "quoteType": "EQUITY"}
+        ]
+        calls = []
+
+        def model(messages, info):
+            calls.append(messages)
+            output = (
+                {"stock_name": "string", "ticker": "string", "description": "string"}
+                if len(calls) == 1
+                else {"stock_name": "Olectra Greentech", "ticker": "OLECTRA.NS", "description": "News context."}
+            )
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, output)])
+
+        with (
+            patch("requests.get", side_effect=self.response(quotes)),
+            patch("pydantic_ai.models.openai.OpenAIChatModel", return_value=FunctionModel(model)),
+        ):
+            self.open_recommendation()
+            next(button for button in self.app.button if button.label.startswith("Generate recommendation")).click().run()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.app.session_state["recommendation"]["ticker"], "OLECTRA.NS")
+        recommendation_quota.reserve.assert_called_once()
+        recommendation_quota.complete.assert_called_once()
+        recommendation_quota.cancel.assert_not_called()
+        self.assertFalse(self.app.error)
+
+    def test_persistent_placeholder_output_releases_the_key(self):
+        calls = []
+
+        def model(messages, info):
+            calls.append(messages)
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {
+                "stock_name": "Olectra Greentech", "ticker": " STRING ", "description": "  "
+            })])
+
+        with (
+            patch("requests.get", side_effect=self.response([])) as get,
+            patch("pydantic_ai.models.openai.OpenAIChatModel", return_value=FunctionModel(model)),
+        ):
+            self.open_recommendation()
+            next(button for button in self.app.button if button.label.startswith("Generate recommendation")).click().run()
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(any("No recommendation key was used" in error.value for error in self.app.error))
+        self.assertFalse(any("/v1/finance/search" in call.args[0] for call in get.call_args_list))
+        recommendation_quota.complete.assert_not_called()
+        recommendation_quota.cancel.assert_called_once()
+
+    def test_existing_placeholder_company_is_not_searched(self):
+        self.app.session_state["recommendation"] = {
+            "stock_name": " String ", "ticker": "string", "description": "A test recommendation."
+        }
+        self.app.session_state["recommendation_market"] = "India"
+        with patch("requests.get", side_effect=self.response([])) as get:
+            self.open_recommendation()
+        self.assertTrue(any("placeholder instead of a company name" in warning.value for warning in self.app.warning))
+        self.assertFalse(any("/v1/finance/search" in call.args[0] for call in get.call_args_list))
 
 
 if __name__ == "__main__":

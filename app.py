@@ -24,9 +24,10 @@ import dns.resolver
 from pymongo import MongoClient
 from pymongo.errors import ConfigurationError, DuplicateKeyError, PyMongoError
 from streamlit_js_eval import streamlit_js_eval
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from xml.etree import ElementTree
 from pydantic_ai import Agent
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.models.openai import OpenAIChatModel
@@ -34,6 +35,10 @@ from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.google import GoogleProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 from dotenv import load_dotenv
+
+import auth_sessions
+import recommendation_quota
+import user_profiles
 
 # Load variables from .env file
 load_dotenv()
@@ -145,11 +150,7 @@ def register_user(database, name: str, email: str, password: str) -> tuple[dict 
     except PyMongoError as error:
         return None, f"Could not create account: {error}"
 
-    return {
-        "id": str(result.inserted_id),
-        "name": name,
-        "email": email,
-    }, None
+    return user_profiles.public_user({"_id": result.inserted_id, "name": name, "email": email}), None
 
 
 def authenticate_user(database, email: str, password: str) -> tuple[dict | None, str | None]:
@@ -157,38 +158,41 @@ def authenticate_user(database, email: str, password: str) -> tuple[dict | None,
     user = database["users"].find_one({"email": email})
     if user is None or not verify_password(password, user.get("password_hash", "")):
         return None, "Invalid email or password."
-    return {
-        "id": str(user["_id"]),
-        "name": user.get("name", ""),
-        "email": user["email"],
-    }, None
+    return user_profiles.public_user(user), None
 
 
 def restore_auth_from_browser():
-    if "auth_user" in st.session_state or st.session_state.get("auth_logged_out"):
+    if "auth_user" in st.session_state and "auth_session_hash" in st.session_state:
         return
-    stored_user = streamlit_js_eval(
-        js_expressions="window.parent.sessionStorage.getItem('qosh_auth_user')",
+    st.session_state.pop("auth_user", None)
+    if st.session_state.get("auth_logged_out"):
+        return
+    token = streamlit_js_eval(
+        js_expressions="window.parent.sessionStorage.getItem('qosh_auth_token')",
         key="restore_auth_user",
     )
-    if isinstance(stored_user, str) and stored_user:
-        try:
-            user = json.loads(stored_user)
-            if isinstance(user, dict) and user.get("id") and user.get("name") and user.get("email"):
-                st.session_state["auth_user"] = user
-        except json.JSONDecodeError:
-            pass
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        return
+    session_hash = auth_sessions.token_hash(token)
+    try:
+        user = auth_sessions.load_user(get_qosh_database(), session_hash)
+    except (PyMongoError, RuntimeError) as error:
+        st.error(f"Could not restore login: {error}")
+        return
+    if user:
+        st.session_state["auth_user"] = user
+        st.session_state["auth_session_hash"] = session_hash
 
 
-def store_auth_in_browser(user: dict):
-    encoded_user = json.dumps(user)
+def store_auth_in_browser(token: str):
     st.html(
         f"""
         <script>
         window.parent.sessionStorage.setItem(
-            'qosh_auth_user',
-            {json.dumps(encoded_user)}
+            'qosh_auth_token',
+            {json.dumps(token)}
         );
+        window.parent.sessionStorage.removeItem('qosh_auth_user');
         </script>
         """,
         unsafe_allow_javascript=True,
@@ -201,11 +205,27 @@ def clear_auth_from_browser():
         """
         <script>
         window.parent.sessionStorage.removeItem('qosh_auth_user');
+        window.parent.sessionStorage.removeItem('qosh_auth_token');
         </script>
         """,
         unsafe_allow_javascript=True,
     )
     time.sleep(0.1)
+
+
+def start_user_session(user: dict):
+    token = auth_sessions.create(get_qosh_database(), user)
+    st.session_state.pop("recommendation", None)
+    st.session_state.pop("recommendation_market", None)
+    st.session_state.pop("recommendation_delivery_notice", None)
+    st.session_state["auth_user"] = user
+    st.session_state["auth_session_hash"] = auth_sessions.token_hash(token)
+    st.session_state.pop("auth_logged_out", None)
+    st.session_state.pop("profile_login_required", None)
+    st.session_state.pop("profile_save_notice", None)
+    st.session_state["active_dialog"] = None
+    st.session_state.pop("recommendation_login_required", None)
+    store_auth_in_browser(token)
 
 
 def get_online_user_count() -> tuple[int | None, str | None]:
@@ -620,6 +640,7 @@ st.markdown(
         top: 16px;
         right: 16px;
         z-index: 1000000;
+        width: max-content;
     }
     .st-key-online_users {
         position: fixed;
@@ -632,6 +653,7 @@ st.markdown(
         top: 16px;
         right: 132px;
         z-index: 1000000;
+        width: max-content;
     }
     .st-key-about_button {
         position: fixed;
@@ -684,7 +706,7 @@ st.markdown(
         top: 58px;
         right: 418px;
         z-index: 1000000;
-        width: 130px;
+        width: 180px;
         padding: 8px;
         border: 1px solid rgba(255, 255, 255, 0.22);
         border-radius: 16px;
@@ -716,7 +738,7 @@ st.markdown(
             transform: translateY(0);
         }
     }
-    .st-key-support_us button {
+    .st-key-support_us .qosh-support-trigger {
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -727,7 +749,7 @@ st.markdown(
         border-radius: 9999px;
         background: rgba(18, 8, 6, 0.65) !important;
         color: rgba(255, 255, 255, 0.92) !important;
-        font: 600 0 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font: 600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         box-shadow:
             0 4px 16px rgba(0, 0, 0, 0.4),
             inset 0 1px 1px rgba(255, 255, 255, 0.15);
@@ -777,29 +799,12 @@ st.markdown(
         0%, 100% { opacity: 1; transform: scale(1); }
         50% { opacity: 0.65; transform: scale(0.85); }
     }
-    .st-key-support_us button > div,
-    .st-key-support_us button > div > span,
-    .st-key-support_us button > div > span > span,
-    .st-key-support_us button [data-testid="stMarkdownContainer"] {
-        display: contents !important;
-        white-space: nowrap;
-    }
-    .st-key-support_us button p {
-        display: none;
-    }
-    .st-key-support_us button::before {
-        content: "❤️";
+    .qosh-support-heart {
         font-size: 12px;
         line-height: 1;
         animation: support-heart-pulse 1.6s ease-in-out infinite;
     }
-    .st-key-support_us button::after {
-        content: "Support us";
-        font-size: 11.5px;
-        font-weight: 600;
-        line-height: 1;
-    }
-    .st-key-disclaimer_button button,
+    .st-key-disclaimer_button .qosh-disclaimer-trigger,
     .st-key-about_button a,
     .st-key-faq_button a,
     .st-key-auth_button button {
@@ -826,23 +831,8 @@ st.markdown(
         justify-content: center;
         text-decoration: none;
     }
-    .st-key-disclaimer_button button p {
-        display: none;
-    }
-    .st-key-disclaimer_button button::before {
-        content: "⚠️";
-        font-size: 12px;
-        line-height: 1;
-        margin-right: 6px;
-    }
-    .st-key-disclaimer_button button::after {
-        content: "Disclaimer";
-        font-size: 11.5px;
-        font-weight: 600;
-        line-height: 1;
-    }
-    .st-key-support_us button:hover,
-    .st-key-disclaimer_button button:hover,
+    .st-key-support_us .qosh-support-trigger:hover,
+    .st-key-disclaimer_button .qosh-disclaimer-trigger:hover,
     .st-key-about_button a:hover,
     .st-key-faq_button a:hover {
         border-color: rgba(251, 191, 36, 0.5) !important;
@@ -862,8 +852,7 @@ st.markdown(
     .st-key-minimize_company_screener button,
     .st-key-minimize_market_overview button,
     .st-key-minimize_stock_comparison button,
-    .st-key-minimize_support button,
-    .st-key-minimize_disclaimer button,
+    .st-key-minimize_profile button,
     .st-key-minimize_auth button {
         width: 22px;
         min-width: 22px;
@@ -886,8 +875,7 @@ st.markdown(
     .st-key-minimize_company_screener,
     .st-key-minimize_market_overview,
     .st-key-minimize_stock_comparison,
-    .st-key-minimize_support,
-    .st-key-minimize_disclaimer,
+    .st-key-minimize_profile,
     .st-key-minimize_auth {
         position: absolute;
         top: 18px;
@@ -901,30 +889,76 @@ st.markdown(
     .st-key-minimize_company_screener button:hover,
     .st-key-minimize_market_overview button:hover,
     .st-key-minimize_stock_comparison button:hover,
-    .st-key-minimize_support button:hover,
-    .st-key-minimize_disclaimer button:hover,
+    .st-key-minimize_profile button:hover,
     .st-key-minimize_auth button:hover {
         filter: brightness(1.08);
         transform: scale(1.08);
     }
-    .st-key-support_dialog_content,
-    .st-key-support_dialog_content [data-testid="stMarkdownContainer"],
-    .st-key-support_dialog_content [data-testid="stCaptionContainer"] {
+    .qosh-support-dialog,
+    .qosh-disclaimer-dialog {
+        position: fixed;
+        width: min(500px, calc(100vw - 32px));
+        max-height: calc(100dvh - 32px);
+        padding: 32px;
+        border: 0;
+        border-radius: 16px;
+        background: #171513;
+        color: #fafafa;
         text-align: center;
+        box-sizing: border-box;
     }
-    .st-key-support_dialog_content {
-        align-items: center !important;
+    .qosh-support-dialog::backdrop,
+    .qosh-disclaimer-dialog::backdrop {
+        background: rgba(0, 0, 0, 0.65);
     }
-    .st-key-support_dialog_content [data-testid="stImage"] img {
+    .qosh-support-dialog h2,
+    .qosh-disclaimer-dialog h2 {
+        margin: 0 0 24px;
+        font-size: 1.6rem;
+    }
+    .qosh-support-dialog p,
+    .qosh-disclaimer-dialog p {
+        margin: 0 0 20px;
+    }
+    .qosh-disclaimer-dialog {
+        text-align: left;
+    }
+    .qosh-support-dialog img {
         display: block;
-        margin: 0 auto;
+        width: min(280px, 100%);
+        height: auto;
+        margin: 0 auto 20px;
     }
-    .st-key-support_dialog_content [data-testid="stDownloadButton"] {
-        display: flex;
-        justify-content: center;
+    .qosh-support-close,
+    .qosh-disclaimer-close {
+        position: absolute;
+        top: 18px;
+        right: 18px;
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        border: 1px solid rgba(92, 67, 0, 0.28);
+        border-radius: 50%;
+        background: #f6c344;
+        color: #5f4800;
+        font-size: 1.05rem;
+        font-weight: 800;
+        line-height: 1;
+        cursor: pointer;
     }
-    .st-key-support_dialog_content [data-testid="stDownloadButton"] button {
-        margin: 0 auto;
+    .qosh-support-download {
+        display: inline-block;
+        padding: 0.5rem 1rem;
+        border-radius: 0.5rem;
+        background: #ff4b4b;
+        color: white !important;
+        text-decoration: none !important;
+        font-weight: 600;
+    }
+    .qosh-support-dialog .qosh-support-caption {
+        margin: 16px 0 0;
+        color: #aaa;
+        font-size: 0.8rem;
     }
     @media (max-width: 640px) {
         .st-key-hero_actions { top: 68%; gap: 0.55rem; }
@@ -1129,13 +1163,13 @@ with st.container(key="market_hero"):
         unsafe_allow_html=True,
     )
     with st.container(key="hero_actions", horizontal=True):
-        generate_clicked = st.button("Stock Recommendation", type="primary")
+        generate_clicked = st.button("Stock Recommendation", type="primary", icon="✨")
         screener_clicked = st.button("Stock Screener", type="primary")
         overview_clicked = st.button("Market Overview", type="primary")
         comparison_clicked = st.button("Stock Comparison", type="primary")
     with st.container(key="hero_actions_second", horizontal=True):
         ai_stocks_clicked = st.button(
-            "AI Stocks Q&A",
+            "✨ AI Stocks Q&A",
             key="ai_stocks_qa",
             icon="🔒",
             disabled=True,
@@ -1291,10 +1325,33 @@ def render_online_presence():
 
 
 render_online_presence()
-disclaimer_clicked = st.button(
-    "⚠️ Disclaimer",
-    key="disclaimer_button",
-)
+with st.container(key="disclaimer_button"):
+    st.html(
+        """
+        <button type="button" class="qosh-disclaimer-trigger" aria-haspopup="dialog">
+            ⚠️ Disclaimer
+        </button>
+        <dialog class="qosh-disclaimer-dialog" aria-labelledby="qosh-disclaimer-title">
+            <button type="button" class="qosh-disclaimer-close" aria-label="Close">×</button>
+            <h2 id="qosh-disclaimer-title">Disclaimer</h2>
+            <p>qosh.streamlit.app is not a SEBI-regulated entity. The recommendations,
+               screener data, charts, ratios, and news analysis are for informational purposes
+               only and do not constitute investment advice.</p>
+            <p>Please conduct your own research and consult a SEBI-registered adviser before
+               making investment decisions.</p>
+        </dialog>
+        <script>
+        (() => {
+            const trigger = document.querySelector(".qosh-disclaimer-trigger");
+            const dialog = document.querySelector(".qosh-disclaimer-dialog");
+            const close = document.querySelector(".qosh-disclaimer-close");
+            trigger.onclick = () => dialog.showModal();
+            close.onclick = () => dialog.close();
+        })();
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
 with st.container(key="about_button"):
     st.html('<a href="#qosh-about">ℹ️ About</a>')
 with st.container(key="faq_button"):
@@ -1307,6 +1364,7 @@ def render_account_menu(auth_user: dict):
     auth_name_clicked = st.button(
         f"Hi, {auth_user['name']}",
         key="auth_name",
+        icon=auth_user.get("avatar", user_profiles.DEFAULT_AVATAR),
     )
     if auth_name_clicked:
         auth_menu_open = not auth_menu_open
@@ -1314,12 +1372,70 @@ def render_account_menu(auth_user: dict):
     if auth_menu_open:
         with st.container(key="auth_expanded"):
             if st.button("Logout", key="auth_logout"):
-                st.session_state.pop("auth_user", None)
-                st.session_state["auth_logged_out"] = True
+                try:
+                    auth_sessions.revoke(get_qosh_database(), st.session_state["auth_session_hash"])
+                except (PyMongoError, RuntimeError) as error:
+                    st.error(f"Could not log out: {error}")
+                else:
+                    st.session_state.pop("auth_user", None)
+                    st.session_state.pop("auth_session_hash", None)
+                    st.session_state.pop("recommendation", None)
+                    st.session_state.pop("recommendation_market", None)
+                    st.session_state.pop("recommendation_delivery_notice", None)
+                    st.session_state.pop("profile_save_notice", None)
+                    st.session_state.pop("profile_login_required", None)
+                    st.session_state["auth_logged_out"] = True
+                    st.session_state["auth_menu_open"] = False
+                    st.session_state["active_dialog"] = None
+                    clear_auth_from_browser()
+                    st.rerun()
+            if st.button("Profile", key="auth_profile"):
+                for key in ("profile_name", "profile_email", "profile_location",
+                            "profile_interests", "profile_avatar"):
+                    st.session_state.pop(key, None)
+                st.session_state.pop("profile_save_notice", None)
                 st.session_state["auth_menu_open"] = False
-                st.session_state["active_dialog"] = None
-                clear_auth_from_browser()
+                st.session_state["active_dialog"] = "profile"
                 st.rerun()
+            try:
+                quota = recommendation_quota.get_status(get_qosh_database(), auth_user["id"])
+            except (PyMongoError, RuntimeError) as error:
+                st.error(f"Could not load recommendation keys: {error}")
+                remaining_keys = "?"
+            else:
+                remaining_keys = str(quota.available)
+            st.button(
+                f"Purchase key ({remaining_keys}/3)",
+                key="auth_purchase_key",
+                icon="🔑",
+                disabled=True,
+                help="Key purchases are under development.",
+            )
+        st.html(
+            """
+            <script>
+            (() => {
+                if (window.qoshAccountOutsideClick) {
+                    document.removeEventListener("click", window.qoshAccountOutsideClick);
+                }
+                const dismiss = (event) => {
+                    const menu = document.querySelector(".st-key-auth_expanded");
+                    const trigger = document.querySelector(".st-key-auth_name");
+                    if (!event.isTrusted || !menu || !trigger ||
+                        menu.contains(event.target) || trigger.contains(event.target)) {
+                        return;
+                    }
+                    document.removeEventListener("click", dismiss);
+                    delete window.qoshAccountOutsideClick;
+                    setTimeout(() => trigger.querySelector("button")?.click(), 0);
+                };
+                window.qoshAccountOutsideClick = dismiss;
+                document.addEventListener("click", dismiss);
+            })();
+            </script>
+            """,
+            unsafe_allow_javascript=True,
+        )
 
 
 restore_auth_from_browser()
@@ -1334,10 +1450,45 @@ else:
     if auth_clicked:
         st.session_state.pop("recommendation_login_required", None)
         st.session_state["active_dialog"] = "auth"
-support_clicked = st.button(
-    "Support us",
-    key="support_us",
-)
+qr_path = Path(__file__).resolve().parent / "assets" / "qr.jpg"
+qr_data = base64.b64encode(qr_path.read_bytes()).decode("ascii")
+with st.container(key="support_us"):
+    st.html(
+        f"""
+        <button type="button" class="qosh-support-trigger" aria-haspopup="dialog">
+            <span class="qosh-support-heart" aria-hidden="true">❤️</span> Support us
+        </button>
+        <dialog class="qosh-support-dialog" aria-labelledby="qosh-support-title">
+            <button type="button" class="qosh-support-close" aria-label="Close">×</button>
+            <h2 id="qosh-support-title">Support Qosh</h2>
+            <p>Help keep Qosh running smoothly. You can support the project with
+               any amount using the QR code below.</p>
+            <img src="data:image/jpeg;base64,{qr_data}" alt="Support Qosh payment QR code">
+            <a class="qosh-support-download" href="#" download="qosh-support-qr.jpg">Download QR Code</a>
+            <p class="qosh-support-caption">Save it and scan with any UPI app.</p>
+        </dialog>
+        <script>
+        (() => {{
+            const trigger = document.querySelector(".qosh-support-trigger");
+            const dialog = document.querySelector(".qosh-support-dialog");
+            const close = document.querySelector(".qosh-support-close");
+            const download = document.querySelector(".qosh-support-download");
+            trigger.onclick = () => dialog.showModal();
+            close.onclick = () => dialog.close();
+            download.onclick = (event) => {{
+                event.preventDefault();
+                const link = document.createElement("a");
+                link.href = dialog.querySelector("img").src;
+                link.download = "qosh-support-qr.jpg";
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+            }};
+        }})();
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
 
 
 
@@ -1476,6 +1627,12 @@ def search_companies(query: str) -> list[dict]:
 
 
 def resolve_recommendation_ticker(company_name: str, suggested_ticker: str, market: str) -> str:
+    if company_name.strip().casefold() == "string":
+        raise RuntimeError(
+            "The AI model returned a placeholder instead of a company name. "
+            "Try again or choose another AI model."
+        )
+
     def normalized_name(name: str) -> tuple[str, str]:
         words = re.findall(r"[a-z0-9]+", name.casefold())
         suffixes = {
@@ -2200,36 +2357,6 @@ def stock_comparison_dialog():
         st.dataframe(ratio_rows, hide_index=True, width="stretch")
 
 
-@st.dialog("Support Qosh", width="small", dismissible=False)
-def support_dialog():
-    if (
-        st.session_state.get("closing_dialog", False)
-        and not st.session_state.get("close_animation_started", False)
-    ):
-        st.session_state["close_animation_started"] = True
-        render_dialog_close_animation("Support us")
-    render_minimize_control(
-        "minimize_support",
-        "Support us",
-    )
-    with st.container(key="support_dialog_content"):
-        st.markdown("### Support Qosh")
-        st.write(
-            "Help keep Qosh running smoothly. You can support the project with "
-            "any amount using the QR code below."
-        )
-        qr_path = Path(__file__).resolve().parent / "assets" / "qr.jpg"
-        st.image(qr_path, width=280)
-        st.download_button(
-            "Download QR Code",
-            data=qr_path.read_bytes(),
-            file_name="qosh-support-qr.jpg",
-            mime="image/jpeg",
-            type="primary",
-        )
-        st.caption("Save it and scan with any UPI app.")
-
-
 @st.dialog("Login / Sign Up", width="small", dismissible=False)
 def auth_dialog():
     if (
@@ -2244,6 +2371,8 @@ def auth_dialog():
     )
     if st.session_state.get("recommendation_login_required"):
         st.info("Log in or sign up to generate a stock recommendation.")
+    if st.session_state.get("profile_login_required"):
+        st.info("Log in to edit your profile.")
 
     signup_tab, login_tab = st.tabs(("Sign Up", "Login"))
     with signup_tab:
@@ -2279,13 +2408,13 @@ def auth_dialog():
                     if error:
                         st.error(error)
                     elif user:
-                        st.session_state["auth_user"] = user
-                        st.session_state.pop("auth_logged_out", None)
-                        st.session_state["active_dialog"] = None
-                        st.session_state.pop("recommendation_login_required", None)
-                        st.success("Account created and logged in.")
-                        store_auth_in_browser(user)
-                        st.rerun()
+                        try:
+                            start_user_session(user)
+                        except (PyMongoError, RuntimeError) as session_error:
+                            st.error(f"Account created, but login failed: {session_error}")
+                        else:
+                            st.success("Account created and logged in.")
+                            st.rerun()
 
     with login_tab:
         with st.form("login_form"):
@@ -2310,37 +2439,72 @@ def auth_dialog():
                 if error:
                     st.error(error)
                 elif user:
-                    st.session_state["auth_user"] = user
-                    st.session_state.pop("auth_logged_out", None)
-                    st.session_state["active_dialog"] = None
-                    st.session_state.pop("recommendation_login_required", None)
-                    st.success(f"Welcome back, {user['name']}!")
-                    store_auth_in_browser(user)
-                    st.rerun()
+                    try:
+                        start_user_session(user)
+                    except (PyMongoError, RuntimeError) as session_error:
+                        st.error(f"Could not start login session: {session_error}")
+                    else:
+                        st.success(f"Welcome back, {user['name']}!")
+                        st.rerun()
 
 
-@st.dialog("Disclaimer", width="small", dismissible=False)
-def disclaimer_dialog():
-        if (
-            st.session_state.get("closing_dialog", False)
-            and not st.session_state.get("close_animation_started", False)
-        ):
-            st.session_state["close_animation_started"] = True
-            render_dialog_close_animation("Disclaimer")
-        render_minimize_control(
-            "minimize_disclaimer",
-            "Disclaimer",
+@st.dialog("Profile", width="small", dismissible=False)
+def profile_dialog():
+    if (
+        st.session_state.get("closing_dialog", False)
+        and not st.session_state.get("close_animation_started", False)
+    ):
+        st.session_state["close_animation_started"] = True
+        render_dialog_close_animation("Profile")
+    render_minimize_control("minimize_profile", "Profile")
+
+    user = st.session_state.get("auth_user")
+    session_hash = st.session_state.get("auth_session_hash")
+    try:
+        database = get_qosh_database()
+        verified_user = auth_sessions.load_user(database, session_hash) if session_hash else None
+    except (PyMongoError, RuntimeError) as error:
+        st.error(f"Could not load profile: {error}")
+        return
+    if not user or not verified_user or verified_user["id"] != user["id"]:
+        st.session_state.pop("auth_user", None)
+        st.session_state.pop("auth_session_hash", None)
+        st.session_state["auth_logged_out"] = True
+        st.session_state["profile_login_required"] = True
+        st.session_state["active_dialog"] = "auth"
+        clear_auth_from_browser()
+        st.rerun()
+
+    if st.session_state.pop("profile_save_notice", False):
+        st.success("Profile saved.")
+    st.caption("Choose an avatar and update your details.")
+    current_interests = user_profiles.normalize_interests(verified_user.get("investment_interests", []))
+    interest_options = list(dict.fromkeys((*user_profiles.INTERESTS, *current_interests)))
+    with st.form("profile_form"):
+        avatar = st.pills(
+            "Avatar", user_profiles.AVATARS,
+            default=verified_user.get("avatar", user_profiles.DEFAULT_AVATAR),
+            key="profile_avatar",
         )
-        st.markdown("### Disclaimer")
-        st.write(
-            "qosh.streamlit.app is not a SEBI-regulated entity. The recommendations, "
-            "screener data, charts, ratios, and news analysis are for informational purposes "
-            "only and do not constitute investment advice."
+        name = st.text_input("Display name", value=verified_user["name"], max_chars=80, key="profile_name")
+        st.text_input("Email", value=verified_user["email"], disabled=True, key="profile_email")
+        location = st.text_input(
+            "Location", value=verified_user.get("location", ""), max_chars=100, key="profile_location"
         )
-        st.write(
-            "Please conduct your own research and consult a SEBI-registered adviser before "
-            "making investment decisions."
+        interests = st.pills(
+            "Investment interests", interest_options, selection_mode="multi",
+            default=current_interests, key="profile_interests",
         )
+        submitted = st.form_submit_button("Save profile", type="primary")
+    if submitted:
+        try:
+            fields = user_profiles.save(database, verified_user["id"], name, location, interests, avatar)
+        except (ValueError, RuntimeError, PyMongoError) as error:
+            st.error(f"Could not save profile: {error}")
+        else:
+            st.session_state["auth_user"] = {**verified_user, **fields}
+            st.session_state["profile_save_notice"] = True
+            st.rerun()
 
 
 @st.dialog("Market Overview", width="large", dismissible=False)
@@ -2465,6 +2629,14 @@ class StockRecommendation(BaseModel):
         description="The Yahoo Finance ticker, including .NS for Indian-listed stocks"
     )
     description: str = Field(description="A concise explanation based only on the supplied news headlines")
+
+    @field_validator("stock_name", "ticker", "description")
+    @classmethod
+    def reject_placeholder(cls, value: str, info: ValidationInfo) -> str:
+        value = value.strip()
+        if not value or value.casefold() == "string":
+            raise ValueError(f"Provide an actual {info.field_name}, not an empty value or placeholder.")
+        return value
 
 
 def scrape_financial_news(
@@ -2631,13 +2803,62 @@ def build_stock_agent(provider_name: str, market_name: str = "India"):
     return Agent(
         model,
         output_type=StockRecommendation,
+        retries=1,
         instructions=(
             f"You are a {market_name} stock analyst. Return one {market_label} stock to watch and a concise "
             "description based only on the supplied financial-news headlines. Include the exact Yahoo Finance "
             "ticker for that stock; use the .NS suffix for Indian-listed stocks. Do not invent supporting news. "
-            "If the headlines are insufficient, say so in the description."
+            "If the headlines are insufficient, say so in the description. Return actual values, "
+            "not placeholders such as 'string'."
         ),
     ), None
+
+
+def generate_with_credit(database, user_id: str, stock_agent, headlines: str, market: str, provider: str):
+    reservation = recommendation_quota.reserve(database, user_id)
+    if reservation is None:
+        raise RuntimeError("No recommendation keys are available. Please try again later.")
+    try:
+        with st.spinner(f"Analyzing headlines with {provider}..."):
+            result = stock_agent.run_sync(
+                f"Recommend one stock to watch based only on these headlines:\n{headlines}",
+                model_settings={
+                    "max_tokens": 4096 if provider == "Gemini" else 2048,
+                    "timeout": 45,
+                    "request_timeout": 45,
+                },
+                timeout=60,
+            )
+        recommendation = result.output.model_dump()
+        recommendation["ticker"] = resolve_recommendation_ticker(
+            recommendation["stock_name"], recommendation["ticker"], market
+        )
+        status = recommendation_quota.complete(database, user_id, reservation)
+    except Exception as error:
+        try:
+            recommendation_quota.cancel(database, user_id, reservation)
+        except (PyMongoError, RuntimeError) as release_error:
+            raise RuntimeError(
+                f"Recommendation failed: {error}. Could not release its key: {release_error}"
+            ) from error
+        raise
+    return result, recommendation, status
+
+
+def show_recommendation_quota(placeholder, status: recommendation_quota.QuotaStatus):
+    message = f"Recommendation keys available: {status.available} of 3."
+    if status.reset_at:
+        message += f" Resets {status.reset_at:%d %b %Y at %H:%M} UTC."
+    elif status.pending:
+        message += " Keys in use will return if generation fails."
+    placeholder.caption(message)
+
+
+def show_delivery_notice(notice: tuple[str, str]):
+    if notice[0] == "success":
+        st.success(notice[1])
+    else:
+        st.error(notice[1])
 
 
 @st.dialog("Generate a stock pick", width="small", dismissible=False)
@@ -2646,6 +2867,25 @@ def generation_dialog():
         st.session_state["recommendation_login_required"] = True
         st.session_state["active_dialog"] = "auth"
         st.rerun()
+
+    user = st.session_state["auth_user"]
+    try:
+        database = get_qosh_database()
+        verified_user = auth_sessions.load_user(database, st.session_state["auth_session_hash"])
+        if verified_user is None or verified_user["id"] != user["id"]:
+            st.session_state.pop("auth_user", None)
+            st.session_state.pop("auth_session_hash", None)
+            st.session_state["auth_logged_out"] = True
+            st.session_state["recommendation_login_required"] = True
+            st.session_state["active_dialog"] = "auth"
+            clear_auth_from_browser()
+            st.rerun()
+        user = verified_user
+        st.session_state["auth_user"] = user
+        quota = recommendation_quota.get_status(database, user["id"])
+    except (PyMongoError, RuntimeError) as error:
+        st.error(f"Could not check recommendation keys: {error}")
+        return
 
     if (
         st.session_state.get("closing_dialog", False)
@@ -2657,6 +2897,11 @@ def generation_dialog():
         "minimize_stock_recommendation",
         "Stock Recommendation",
     )
+    quota_placeholder = st.empty()
+    show_recommendation_quota(quota_placeholder, quota)
+    delivery_notice = st.session_state.pop("recommendation_delivery_notice", None)
+    if delivery_notice:
+        show_delivery_notice(delivery_notice)
     email_options = st.container(horizontal=True)
     email_requested = email_options.checkbox("Email this recommendation")
     email_options.checkbox(
@@ -2682,7 +2927,13 @@ def generation_dialog():
             selection_mode="single",
         )
         selected_provider = st.selectbox("AI model", ("Sarvam", "Claude", "Groq", "Gemini"))
-        submitted = st.form_submit_button("Generate recommendation", type="primary")
+        submitted = st.form_submit_button(
+            f"Generate recommendation · 🔑 {quota.available}/3",
+            key="generate_recommendation",
+            type="primary",
+            icon="✨",
+            disabled=quota.available == 0,
+        )
 
     if submitted:
         if email_requested and not recipient_email:
@@ -2702,27 +2953,18 @@ def generation_dialog():
                     st.error(f"Could not fetch financial headlines: {headlines}")
                 else:
                     try:
-                        with st.spinner(f"Analyzing headlines with {selected_provider}..."):
-                            result = stock_agent.run_sync(
-                                f"Recommend one stock to watch based only on these headlines:\n{headlines}",
-                                model_settings={
-                                    "max_tokens": 4096 if selected_provider == "Gemini" else 2048,
-                                    "timeout": 45,
-                                    "request_timeout": 45,
-                                },
-                                timeout=60,
-                            )
-                        recommendation = result.output.model_dump()
-                        recommendation["ticker"] = resolve_recommendation_ticker(
-                            recommendation["stock_name"], recommendation["ticker"], selected_market
+                        result, recommendation, quota = generate_with_credit(
+                            database, user["id"], stock_agent, headlines, selected_market, selected_provider
                         )
+                        show_recommendation_quota(quota_placeholder, quota)
                         st.session_state["recommendation"] = recommendation
                         st.session_state["selected_provider"] = selected_provider
                         st.session_state["selected_market"] = selected_market
                         st.session_state["recommendation_market"] = selected_market
+                        delivery_notice = None
                         if email_requested:
                             if not sender_email or not sender_pwd:
-                                st.error("Email delivery is not fully configured.")
+                                delivery_notice = ("error", "Email delivery is not fully configured.")
                             else:
                                 with st.spinner("Sending Email Report..."):
                                     message = MIMEMultipart()
@@ -2749,11 +2991,19 @@ Your Financial Assistant Agent
                                             server.ehlo()
                                             server.login(sender_email, sender_pwd)
                                             server.sendmail(sender_email, recipient_email, message.as_string())
-                                        st.success(
-                                            f"Gmail accepted the email for delivery to {recipient_email}."
+                                        delivery_notice = (
+                                            "success", f"Gmail accepted the email for delivery to {recipient_email}."
                                         )
                                     except Exception as e:
-                                        st.error(f"Failed to send email. Error: {e}")
+                                        delivery_notice = ("error", f"Failed to send email. Error: {e}")
+                        if delivery_notice:
+                            st.session_state["recommendation_delivery_notice"] = delivery_notice
+                        st.rerun()
+                    except UnexpectedModelBehavior:
+                        st.error(
+                            "The AI model could not produce a valid recommendation. "
+                            "Try again or choose another AI model. No recommendation key was used."
+                        )
                     except RuntimeError as error:
                         st.error(str(error))
                     except Exception as e:
@@ -2838,10 +3088,6 @@ elif overview_clicked:
     st.session_state["active_dialog"] = "overview"
 elif comparison_clicked:
     st.session_state["active_dialog"] = "comparison"
-elif support_clicked:
-    st.session_state["active_dialog"] = "support"
-elif disclaimer_clicked:
-    st.session_state["active_dialog"] = "disclaimer"
 active_dialog = st.session_state.get("active_dialog")
 if active_dialog == "generation":
     if st.session_state.get("auth_user"):
@@ -2856,9 +3102,7 @@ elif active_dialog == "overview":
     market_overview_dialog()
 elif active_dialog == "comparison":
     stock_comparison_dialog()
-elif active_dialog == "support":
-    support_dialog()
+elif active_dialog == "profile":
+    profile_dialog()
 elif active_dialog == "auth":
     auth_dialog()
-elif active_dialog == "disclaimer":
-    disclaimer_dialog()
