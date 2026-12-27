@@ -20,8 +20,9 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
+import dns.resolver
 from pymongo import MongoClient
-from pymongo.errors import DuplicateKeyError, PyMongoError
+from pymongo.errors import ConfigurationError, DuplicateKeyError, PyMongoError
 from streamlit_autorefresh import st_autorefresh
 from streamlit_js_eval import streamlit_js_eval
 from pydantic import BaseModel, Field
@@ -69,11 +70,13 @@ def get_mongodb_uri() -> str:
 
 @st.cache_resource(ttl=3600, show_spinner=False)
 def get_mongodb_client(uri: str) -> MongoClient:
-    client = MongoClient(
-        uri,
-        serverSelectionTimeoutMS=5000,
-        connectTimeoutMS=5000,
-    )
+    try:
+        client = MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
+    except ConfigurationError as error:
+        if not isinstance(error.__cause__, dns.resolver.LifetimeTimeout):
+            raise
+        dns.resolver.reset_default_resolver()
+        client = MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
     client.admin.command("ping")
     return client
 
@@ -1144,24 +1147,28 @@ with st.container(key="market_hero"):
         ai_stocks_clicked = st.button(
             "AI Stocks Q&A",
             key="ai_stocks_qa",
+            icon="🔒",
             disabled=True,
             help="Paid Feature - Coming Soon",
         )
         industry_screener_clicked = st.button(
             "Industry Screener",
             key="industry_screener",
+            icon="🔒",
             disabled=True,
             help="Paid Feature - Coming Soon",
         )
         market_heatmap_clicked = st.button(
             "Market Heatmap",
             key="market_heatmap",
+            icon="🔒",
             disabled=True,
             help="Paid Feature - Coming Soon",
         )
         watchlist_clicked = st.button(
             "Personal Watchlist",
             key="personal_watchlist",
+            icon="🔒",
             disabled=True,
             help="Paid Feature - Coming Soon",
         )
@@ -1256,9 +1263,9 @@ with st.container(key="faq_section"):
                         <span class="qosh-faq-chevron" aria-hidden="true">⌄</span>
                     </summary>
                     <p>
-                        You can explore the main stock tools without signing up. An
-                        account is available for users who want a personalized login
-                        experience.
+                        You need an account to generate stock recommendations. The
+                        screener, market overview and stock comparison are available
+                        without signing up.
                     </p>
                 </details>
                 <details class="qosh-faq-item">
@@ -1333,6 +1340,7 @@ else:
         key="auth_button",
     )
     if auth_clicked:
+        st.session_state.pop("recommendation_login_required", None)
         st.session_state["active_dialog"] = "auth"
 support_clicked = st.button(
     "Support us",
@@ -2201,6 +2209,8 @@ def auth_dialog():
         "minimize_auth",
         "Login / Sign Up",
     )
+    if st.session_state.get("recommendation_login_required"):
+        st.info("Log in or sign up to generate a stock recommendation.")
 
     signup_tab, login_tab = st.tabs(("Sign Up", "Login"))
     with signup_tab:
@@ -2238,6 +2248,7 @@ def auth_dialog():
                     elif user:
                         st.session_state["auth_user"] = user
                         st.session_state["active_dialog"] = None
+                        st.session_state.pop("recommendation_login_required", None)
                         st.success("Account created and logged in.")
                         store_auth_in_browser(user)
                         st.rerun()
@@ -2267,6 +2278,7 @@ def auth_dialog():
                 elif user:
                     st.session_state["auth_user"] = user
                     st.session_state["active_dialog"] = None
+                    st.session_state.pop("recommendation_login_required", None)
                     st.success(f"Welcome back, {user['name']}!")
                     store_auth_in_browser(user)
                     st.rerun()
@@ -2595,6 +2607,11 @@ def build_stock_agent(provider_name: str, market_name: str = "India"):
 
 @st.dialog("Generate a stock pick", width="small", dismissible=False)
 def generation_dialog():
+    if not st.session_state.get("auth_user"):
+        st.session_state["recommendation_login_required"] = True
+        st.session_state["active_dialog"] = "auth"
+        st.rerun()
+
     if (
         st.session_state.get("closing_dialog", False)
         and not st.session_state.get("close_animation_started", False)
@@ -2757,7 +2774,11 @@ Your Financial Assistant Agent
 
 
 if generate_clicked:
-    st.session_state["active_dialog"] = "generation"
+    if st.session_state.get("auth_user"):
+        st.session_state["active_dialog"] = "generation"
+    else:
+        st.session_state["recommendation_login_required"] = True
+        st.session_state["active_dialog"] = "auth"
 elif screener_clicked:
     st.session_state["active_dialog"] = "screener"
 elif overview_clicked:
@@ -2801,7 +2822,12 @@ elif faq_clicked:
 
 active_dialog = st.session_state.get("active_dialog")
 if active_dialog == "generation":
-    generation_dialog()
+    if st.session_state.get("auth_user"):
+        generation_dialog()
+    else:
+        st.session_state["recommendation_login_required"] = True
+        st.session_state["active_dialog"] = "auth"
+        auth_dialog()
 elif active_dialog == "screener":
     company_screener_dialog()
 elif active_dialog == "overview":
