@@ -23,7 +23,6 @@ class MongoDBDnsTests(unittest.TestCase):
             patch("pymongo.MongoClient", side_effect=[error, client]) as constructor,
             patch("dns.resolver.reset_default_resolver") as reset_resolver,
             patch("streamlit_js_eval.streamlit_js_eval", return_value=None),
-            patch("streamlit_autorefresh.st_autorefresh", return_value=0),
         ):
             app = self.run_app()
         self.assertEqual(constructor.call_count, 2)
@@ -38,7 +37,6 @@ class MongoDBDnsTests(unittest.TestCase):
             patch("pymongo.MongoClient", side_effect=ConfigurationError("Invalid configuration")) as constructor,
             patch("dns.resolver.reset_default_resolver") as reset_resolver,
             patch("streamlit_js_eval.streamlit_js_eval", return_value=None),
-            patch("streamlit_autorefresh.st_autorefresh", return_value=0),
         ):
             app = self.run_app()
         constructor.assert_called_once()

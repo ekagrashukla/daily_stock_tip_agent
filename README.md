@@ -31,5 +31,7 @@ retries once. If it still fails, check your network's DNS connection.
 Users can create an account or login from the **Login / Sign Up** pill.
 Login is required to generate stock recommendations; the other stock research
 tools remain available without an account.
+Recommendation tickers are checked against Yahoo Finance company search before
+being used in charts or emails; ambiguous or unavailable matches are reported.
 Passwords are stored as salted PBKDF2-SHA256 hashes. The app never stores plain-text
 passwords.

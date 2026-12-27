@@ -5,5 +5,4 @@ requests
 python-dotenv
 pymongo[srv]
 dnspython
-streamlit-autorefresh
 streamlit-js-eval

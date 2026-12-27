@@ -23,7 +23,6 @@ from urllib.parse import quote
 import dns.resolver
 from pymongo import MongoClient
 from pymongo.errors import ConfigurationError, DuplicateKeyError, PyMongoError
-from streamlit_autorefresh import st_autorefresh
 from streamlit_js_eval import streamlit_js_eval
 from pydantic import BaseModel, Field
 from xml.etree import ElementTree
@@ -166,7 +165,7 @@ def authenticate_user(database, email: str, password: str) -> tuple[dict | None,
 
 
 def restore_auth_from_browser():
-    if "auth_user" in st.session_state:
+    if "auth_user" in st.session_state or st.session_state.get("auth_logged_out"):
         return
     stored_user = streamlit_js_eval(
         js_expressions="window.parent.sessionStorage.getItem('qosh_auth_user')",
@@ -259,6 +258,10 @@ st.markdown(
         background-attachment: fixed;
     }
     [data-testid="stHeader"] { background: transparent; }
+    [data-testid="stAppDeployButton"],
+    [data-testid="stToolbarActions"] {
+        display: none !important;
+    }
     .block-container { width: 100%; max-width: none; padding: 0 !important; margin: 0 !important; }
     [data-testid="stSidebar"] {
         display: none !important;
@@ -365,6 +368,11 @@ st.markdown(
         50% {
             transform: translateX(-50%) translateY(6px);
             opacity: 1;
+        }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        [data-testid="stMain"] {
+            scroll-behavior: smooth;
         }
     }
     .st-key-about_section {
@@ -630,12 +638,14 @@ st.markdown(
         top: 16px;
         right: 250px;
         z-index: 1000000;
+        width: max-content;
     }
     .st-key-faq_button {
         position: fixed;
         top: 16px;
         right: 340px;
         z-index: 1000000;
+        width: max-content;
     }
     .st-key-auth_button {
         position: fixed;
@@ -790,8 +800,8 @@ st.markdown(
         line-height: 1;
     }
     .st-key-disclaimer_button button,
-    .st-key-about_button button,
-    .st-key-faq_button button,
+    .st-key-about_button a,
+    .st-key-faq_button a,
     .st-key-auth_button button {
         height: 36px;
         min-height: 36px;
@@ -809,9 +819,14 @@ st.markdown(
         white-space: nowrap;
         transition: border-color 180ms ease, color 180ms ease, transform 180ms ease;
     }
-    .st-key-disclaimer_button button p,
-    .st-key-about_button button p,
-    .st-key-faq_button button p {
+    .st-key-about_button a,
+    .st-key-faq_button a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-decoration: none;
+    }
+    .st-key-disclaimer_button button p {
         display: none;
     }
     .st-key-disclaimer_button button::before {
@@ -828,41 +843,16 @@ st.markdown(
     }
     .st-key-support_us button:hover,
     .st-key-disclaimer_button button:hover,
-    .st-key-about_button button:hover,
-    .st-key-faq_button button:hover {
+    .st-key-about_button a:hover,
+    .st-key-faq_button a:hover {
         border-color: rgba(251, 191, 36, 0.5) !important;
         color: #fde68a !important;
         transform: translateY(-1px) !important;
-    }
-    .st-key-about_button button::after {
-        content: "ℹ️ About";
-        font-size: 11.5px;
-        font-weight: 600;
-        line-height: 1;
-    }
-    .st-key-faq_button button::after {
-        content: "❓ FAQ";
-        font-size: 11.5px;
-        font-weight: 600;
-        line-height: 1;
     }
     .st-key-auth_button button:hover {
         border-color: rgba(251, 191, 36, 0.5) !important;
         color: #fde68a !important;
         transform: translateY(-1px) !important;
-    }
-    .st-key-about_button button:disabled,
-    .st-key-faq_button button:disabled {
-        cursor: not-allowed;
-        opacity: 1;
-        color: rgba(255, 255, 255, 0.92);
-        border-color: rgba(255, 255, 255, 0.32);
-        background: rgba(18, 8, 6, 0.78);
-        filter: none;
-    }
-    .st-key-about_button button:disabled p,
-    .st-key-faq_button button:disabled p {
-        display: none;
     }
     @keyframes support-heart-pulse {
         0%, 100% { transform: scale(1); }
@@ -1284,56 +1274,58 @@ with st.container(key="faq_section"):
         unsafe_allow_html=True,
     )
 
-st_autorefresh(interval=30_000, key="online_presence_refresh")
-online_count, online_error = get_online_user_count()
-if online_count is not None:
-    st.session_state["last_online_count"] = online_count
-elif st.session_state.get("last_online_count") is not None:
-    online_count = st.session_state["last_online_count"]
-if online_error:
-    st.error(online_error)
-online_users = st.button(
-    f"{online_count} online" if online_count is not None else "DB unavailable",
-    key="online_users",
-    disabled=True,
-)
+@st.fragment(run_every=30)
+def render_online_presence():
+    online_count, online_error = get_online_user_count()
+    if online_count is not None:
+        st.session_state["last_online_count"] = online_count
+    elif st.session_state.get("last_online_count") is not None:
+        online_count = st.session_state["last_online_count"]
+    if online_error:
+        st.error(online_error)
+    st.button(
+        f"{online_count} online" if online_count is not None else "DB unavailable",
+        key="online_users",
+        disabled=True,
+    )
+
+
+render_online_presence()
 disclaimer_clicked = st.button(
     "⚠️ Disclaimer",
     key="disclaimer_button",
 )
-about_clicked = st.button(
-    "About",
-    key="about_button",
-)
-faq_clicked = st.button(
-    "FAQ",
-    key="faq_button",
-)
-auth_user = st.session_state.get("auth_user")
-restore_auth_from_browser()
-auth_user = st.session_state.get("auth_user")
-if auth_user:
-    auth_menu_open = st.session_state.get("auth_menu_open", False)
+with st.container(key="about_button"):
+    st.html('<a href="#qosh-about">ℹ️ About</a>')
+with st.container(key="faq_button"):
+    st.html('<a href="#qosh-faq">❓ FAQ</a>')
 
+
+@st.fragment
+def render_account_menu(auth_user: dict):
+    auth_menu_open = st.session_state.get("auth_menu_open", False)
     auth_name_clicked = st.button(
         f"Hi, {auth_user['name']}",
         key="auth_name",
     )
     if auth_name_clicked:
-        st.session_state["auth_menu_open"] = not auth_menu_open
+        auth_menu_open = not auth_menu_open
+        st.session_state["auth_menu_open"] = auth_menu_open
     if auth_menu_open:
         with st.container(key="auth_expanded"):
-            def handle_logout_click():
+            if st.button("Logout", key="auth_logout"):
                 st.session_state.pop("auth_user", None)
+                st.session_state["auth_logged_out"] = True
                 st.session_state["auth_menu_open"] = False
                 st.session_state["active_dialog"] = None
                 clear_auth_from_browser()
+                st.rerun()
 
-            st.button(
-                "Logout",
-                key="auth_logout",
-                on_click=handle_logout_click,
-            )
+
+restore_auth_from_browser()
+auth_user = st.session_state.get("auth_user")
+if auth_user:
+    render_account_menu(auth_user)
 else:
     auth_clicked = st.button(
         "Login / Sign Up",
@@ -1481,6 +1473,47 @@ def search_companies(query: str) -> list[dict]:
         for quote in payload.get("quotes", [])
         if quote.get("quoteType") == "EQUITY" and quote.get("symbol")
     ]
+
+
+def resolve_recommendation_ticker(company_name: str, suggested_ticker: str, market: str) -> str:
+    def normalized_name(name: str) -> tuple[str, str]:
+        words = re.findall(r"[a-z0-9]+", name.casefold())
+        suffixes = {
+            "limited": "limited", "ltd": "limited",
+            "inc": "inc", "incorporated": "inc",
+            "corporation": "corp", "corp": "corp", "plc": "plc",
+        }
+        suffix = suffixes[words.pop()] if words and words[-1] in suffixes else ""
+        return " ".join(words), suffix
+
+    company_key, company_suffix = normalized_name(company_name)
+    if not company_key:
+        raise RuntimeError("The recommended company name is missing.")
+    try:
+        results = search_companies(company_name)
+    except (requests.RequestException, KeyError, TypeError, ValueError) as error:
+        raise RuntimeError("Could not verify the recommended company with Yahoo Finance.") from error
+
+    us_exchanges = {"NASDAQ", "NYSE", "NYSE AMERICAN", "NYSE ARCA", "AMEX"}
+    candidates = set()
+    for result in results:
+        result_key, result_suffix = normalized_name(result["name"])
+        if result_key != company_key or (company_suffix and result_suffix and company_suffix != result_suffix):
+            continue
+        symbol = result["symbol"].upper()
+        if (
+            (market == "India" and symbol.endswith(".NS"))
+            or (market == "United States" and result["exchange"].upper() in us_exchanges)
+        ):
+            candidates.add(symbol)
+    if len(candidates) == 1:
+        return next(iter(candidates))
+    if len(candidates) > 1 and suggested_ticker.strip().upper() in candidates:
+        return suggested_ticker.strip().upper()
+    raise RuntimeError(
+        f"Could not uniquely verify a {market} ticker for {company_name}. "
+        "Try generating another recommendation or search for the company in Stock Screener."
+    )
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -2247,6 +2280,7 @@ def auth_dialog():
                         st.error(error)
                     elif user:
                         st.session_state["auth_user"] = user
+                        st.session_state.pop("auth_logged_out", None)
                         st.session_state["active_dialog"] = None
                         st.session_state.pop("recommendation_login_required", None)
                         st.success("Account created and logged in.")
@@ -2277,6 +2311,7 @@ def auth_dialog():
                     st.error(error)
                 elif user:
                     st.session_state["auth_user"] = user
+                    st.session_state.pop("auth_logged_out", None)
                     st.session_state["active_dialog"] = None
                     st.session_state.pop("recommendation_login_required", None)
                     st.success(f"Welcome back, {user['name']}!")
@@ -2633,7 +2668,7 @@ def generation_dialog():
     if email_requested:
         recipient_email = st.text_input(
             "Recipient email",
-            value=st.session_state.get("recipient_email", os.getenv("RECIPIENT_EMAIL", "")),
+            value=st.session_state["auth_user"]["email"],
         ).strip()
 
     with st.form("generation_options"):
@@ -2677,12 +2712,15 @@ def generation_dialog():
                                 },
                                 timeout=60,
                             )
-                        st.session_state["recommendation"] = result.output.model_dump()
+                        recommendation = result.output.model_dump()
+                        recommendation["ticker"] = resolve_recommendation_ticker(
+                            recommendation["stock_name"], recommendation["ticker"], selected_market
+                        )
+                        st.session_state["recommendation"] = recommendation
                         st.session_state["selected_provider"] = selected_provider
                         st.session_state["selected_market"] = selected_market
                         st.session_state["recommendation_market"] = selected_market
                         if email_requested:
-                            st.session_state["recipient_email"] = recipient_email
                             if not sender_email or not sender_pwd:
                                 st.error("Email delivery is not fully configured.")
                             else:
@@ -2696,7 +2734,7 @@ Hello,
 
 Market: {selected_market}
 Stock: {result.output.stock_name}
-Ticker: {result.output.ticker}
+Ticker: {recommendation["ticker"]}
 Why it is on the watchlist: {result.output.description}
 
 Best regards,
@@ -2716,6 +2754,8 @@ Your Financial Assistant Agent
                                         )
                                     except Exception as e:
                                         st.error(f"Failed to send email. Error: {e}")
+                    except RuntimeError as error:
+                        st.error(str(error))
                     except Exception as e:
                         st.error(f"Error generating recommendation: {e}")
 
@@ -2729,7 +2769,18 @@ Your Financial Assistant Agent
     ):
         st.divider()
         st.markdown('<div class="on-air-label">Stock pick</div>', unsafe_allow_html=True)
-        ticker = recommendation.get("ticker")
+        try:
+            ticker = resolve_recommendation_ticker(
+                recommendation["stock_name"],
+                recommendation.get("ticker", ""),
+                selected_market,
+            )
+        except RuntimeError as error:
+            ticker = ""
+            ticker_error = str(error)
+        else:
+            ticker_error = None
+            recommendation["ticker"] = ticker
         logo_url = company_logo_url(
             recommendation["stock_name"],
             ticker if isinstance(ticker, str) else "",
@@ -2746,6 +2797,8 @@ Your Financial Assistant Agent
         st.markdown("**Why it made the rotation**")
         st.write(recommendation["description"])
 
+        if ticker_error:
+            st.warning(ticker_error)
         if isinstance(ticker, str) and ticker.strip():
             st.markdown("**Historical performance**")
             st.caption(f"Yahoo Finance ticker: {ticker}")
@@ -2789,37 +2842,6 @@ elif support_clicked:
     st.session_state["active_dialog"] = "support"
 elif disclaimer_clicked:
     st.session_state["active_dialog"] = "disclaimer"
-elif about_clicked:
-    st.html(
-        """
-        <script>
-        const parentDocument = window.parent.document;
-        const main = parentDocument.querySelector('[data-testid="stMain"]');
-        const about = parentDocument.getElementById('qosh-about');
-        if (main && about) {
-            main.scrollTop =
-                main.scrollTop + about.getBoundingClientRect().top - 72;
-        }
-        </script>
-        """,
-        unsafe_allow_javascript=True,
-    )
-elif faq_clicked:
-    st.html(
-        """
-        <script>
-        const parentDocument = window.parent.document;
-        const main = parentDocument.querySelector('[data-testid="stMain"]');
-        const faq = parentDocument.getElementById('qosh-faq');
-        if (main && faq) {
-            main.scrollTop =
-                main.scrollTop + faq.getBoundingClientRect().top - 72;
-        }
-        </script>
-        """,
-        unsafe_allow_javascript=True,
-    )
-
 active_dialog = st.session_state.get("active_dialog")
 if active_dialog == "generation":
     if st.session_state.get("auth_user"):
